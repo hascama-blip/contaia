@@ -334,6 +334,15 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
     ticket"** (ámbar) = cobrado y con ticket verificado, falta el extracto de su cuenta (`resumen.ventas.conTicket`).
     Caso real Andahuaylas oct-2026: 119 pagos no efectivo → 92 con ticket (72 dicen destino Yape); los Yape NO se
     abonan en el BBVA (las coincidencias de fecha y monto con la 0550 eran de otros clientes).
+  · **Efectivo por día atado por la suma** (también EN REVISIÓN, solo rama de trabajo): pase (S) para el efectivo de la
+    caja por ZIP que no se ubicó por su voucher: S1 día = un depósito (0–7 días) · S2 día = 2–3 depósitos del mismo día
+    y oficina · S3 2–4 días seguidos = un depósito. Solo se acepta si la sede calza de forma constante (≥ la mitad de
+    sus días, mín. 3) o en la oficina ya confirmada de esa sede; si no, queda como "Posible, no se considera" (caso
+    real: ATE "calzaba" 5 de 19 días con depósitos de OFICINA AYACU, que son de Ayacucho). Estado **"En duda"** (celeste)
+    = efectivo de los últimos 6 días sin depósito o con voucher posterior al extracto (`resumen.ventas.enDuda`). Hoja
+    nueva del Excel **"Efectivo por día"** (`ResultadoConciliacion.efectivo`, `FilaEfectivo`): sede · día · suma ·
+    voucher · depósito del banco · diferencia · estado · cómo se ató. Dato real: el efectivo de ATE es ~70 % de cada
+    "INGRESO EN EFECTIVO · OF.MULTIPLAZA" (cada ~3 días): parece depositarse junto con otra sede o rubro.
 - **Subidas de más de 10 MB**: Next 15.5 corta en 10 MB todo pedido que pasa por el middleware (el formulario llega
   vacío). `next.config.js` → `experimental.middlewareClientMaxBodySize: "100mb"`. No quitarlo.
 - `src/lib/diagnostico.ts` — motor de hallazgos/score (incluye consistencia declaración vs SIRE).

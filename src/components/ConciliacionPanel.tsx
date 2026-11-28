@@ -212,7 +212,7 @@ function Kpi({ t, v, sub, tono }: { t: string; v: string; sub: string; tono: "ve
 }
 
 const Est = ({ e }: { e: string }) => (
-  <span className={`whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-bold ${e === "Conciliado" ? "bg-emerald-100 text-emerald-700" : e === "No conciliado" ? "bg-red-100 text-red-700" : e === "Con ticket" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-500"}`}>{e}</span>
+  <span className={`whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-bold ${e === "Conciliado" ? "bg-emerald-100 text-emerald-700" : e === "No conciliado" ? "bg-red-100 text-red-700" : e === "Con ticket" ? "bg-amber-100 text-amber-800" : e === "En duda" ? "bg-sky-100 text-sky-800" : "bg-slate-100 text-slate-500"}`}>{e}</span>
 );
 const Mas = ({ n, cols }: { n: number; cols: number }) => (n > TOPE ? <tr><td colSpan={cols} className="px-2 py-2 text-slate-400">… y {n - TOPE} filas más (están todas en el Excel)</td></tr> : null);
 const Vacio = ({ cols }: { cols: number }) => <tr><td colSpan={cols} className="px-2 py-3 text-slate-500">Sin filas.</td></tr>;

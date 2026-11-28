@@ -77,7 +77,9 @@ export interface ResumenConciliacion {
   empresa: string; ruc: string; periodo: string;
   ventas: { total: number; importe: number; conciliados: number; importeConciliado: number; noConciliados: number; importeNoConciliado: number; porMotivo: Record<string, { n: number; importe: number }>;
     /** De los no conciliados: los que tienen el ticket del pago verificado (falta solo ubicar el abono). */
-    conTicket?: number; importeConTicket?: number };
+    conTicket?: number; importeConTicket?: number;
+    /** De los no conciliados: efectivo de los últimos días, cuyo depósito puede estar en el mes siguiente. */
+    enDuda?: number; importeEnDuda?: number };
   cobros: { total: number; importe: number; conciliados: number; importeConciliado: number; noConciliados: number; importeNoConciliado: number; porCriterio: Record<string, number> };
   bancos: { banco: string; abonos: number; importeAbonos: number; conciliados: number; importeConciliado: number; noConciliados: number; importeNoConciliado: number; cargos: number; importeCargos: number }[];
 }
@@ -109,14 +111,22 @@ export interface FilaUnica {
   bBanco: string; bFecha: string; bDesc: string; bOp: string; bImporte: number | null;
   /** "Con ticket" = cobrado y con el ticket del pago verificado en el Drive, pero el abono no está en los
    *  extractos subidos (p. ej. Yape con "Destino: Yape" sin el extracto de la cuenta Yape). */
-  estado: Estado | "Cargo" | "Con ticket";
+  estado: Estado | "Cargo" | "Con ticket" | "En duda";
   /** Punto en común contabilidad ↔ caja (el comprobante). */
   punto1: string;
   /** Punto en común caja ↔ banco (monto y fecha, N° de operación, nombre…). */
   punto2: string;
   obs: string;
 }
-export interface ResultadoConciliacion { resumen: ResumenConciliacion; unificada: FilaUnica[]; comprobantes: FilaComprobante[]; cobros: FilaCobro[]; bancos: FilaBanco[]; porFecha: FilaFecha[]; avisos: string[] }
+/** El EFECTIVO de un día de una sede (suma de sus comprobantes) y el depósito del banco con que se ató. */
+export interface FilaEfectivo {
+  sede: string; fecha: string; comprobantes: number; efectivo: number;
+  voucher: string; voucherFecha: string; voucherMonto: number | null;
+  banco: string; bancoFecha: string; bancoDesc: string; bancoOp: string; bancoImporte: number | null; diferencia: number | null;
+  /** "En duda" = efectivo de los últimos días: el depósito puede estar en el extracto del mes siguiente. */
+  estado: Estado | "En duda"; como: string;
+}
+export interface ResultadoConciliacion { resumen: ResumenConciliacion; unificada: FilaUnica[]; comprobantes: FilaComprobante[]; cobros: FilaCobro[]; bancos: FilaBanco[]; porFecha: FilaFecha[]; avisos: string[]; efectivo?: FilaEfectivo[] }
 
 // ---------------------------------------------------------------- utilidades
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
@@ -508,9 +518,63 @@ export function conciliarTresVias(ventas: Venta[], cobros: Cobro[], movs: MovBan
   }
   // (B) Efectivo: el total del día por sede = un depósito por el mismo monto en los 7 días siguientes.
   for (const c of efectivo) {
-    if (enlace.has(c.id)) continue;
+    if (enlace.has(c.id) || c.origen === "reporte") continue;
     const m = candidatos(c).filter((x) => igual(x.abono, c.importe) && dias(c.fecha, x.fecha) >= 0 && dias(c.fecha, x.fecha) <= 7).sort((a, b) => a.fecha.localeCompare(b.fecha))[0];
     if (m) tomar(c, [m], "Monto exacto del depósito");
+  }
+  // (S) Caja por ZIP — efectivo que no se ubicó por su voucher (sin voucher, o con un voucher que no trae N° de
+  // operación ni calza por fecha): se agrupa POR DÍA y se ata a los depósitos en efectivo del banco por la SUMA:
+  //   S1 el efectivo de un día = un depósito (0–7 días después) · S2 un día = 2 o 3 depósitos del mismo día y
+  //   oficina · S3 varios días seguidos (2 a 4) = un solo depósito (hasta 5 días después del último).
+  // Solo vale si la sede calza de forma constante (la mitad de sus días o más, o en la oficina del banco donde ya
+  // se confirmó que deposita): un par de coincidencias sueltas con depósitos de otra sede no se consideran.
+  const depositoDe = (m: MovBanco) => `${m.banco} ${dmy(m.fecha)} ${m.desc.split(" · ").pop()} por ${m.abono.toFixed(2)}`;
+  const dm = (f: string) => dmy(f).slice(0, 5);
+  for (const sede of sedes) {
+    const ds = efectivo.filter((c) => c.origen === "reporte" && c.sede === sede && !enlace.has(c.id) && !(c.voucher?.fecha && finBanco && c.voucher.fecha > finBanco)).sort(ordenCobro);
+    if (!ds.length) continue;
+    const usados = new Set<number>(), hechos = new Set<string>();
+    const plan: { cs: Cobro[]; ms: MovBanco[]; criterio: string }[] = [];
+    const pool = () => disponibles().filter((m) => !usados.has(m.id) && (!hayCanalEfectivo || canal(m) === "efectivo") && (!sedeDeOficina(m) || sedeDeOficina(m) === sede));
+    const anotar = (cs: Cobro[], ms: MovBanco[], criterio: string) => { plan.push({ cs, ms, criterio }); ms.forEach((m) => usados.add(m.id)); cs.forEach((c) => hechos.add(c.id)); };
+    const porFechaAsc = (a: MovBanco, b: MovBanco) => Number(sedeDeOficina(b) === sede) - Number(sedeDeOficina(a) === sede) || a.fecha.localeCompare(b.fecha);
+    for (let i = 0; i < ds.length; i++) {
+      const c = ds[i]; if (hechos.has(c.id)) continue;
+      const cerca = pool().filter((x) => dias(c.fecha, x.fecha) >= 0 && dias(c.fecha, x.fecha) <= 7);
+      const uno = cerca.filter((x) => igual(x.abono, c.importe)).sort(porFechaAsc)[0];
+      if (uno) { anotar([c], [uno], "Suma del efectivo del día = un depósito"); continue; }
+      // S2: dos o tres depósitos del mismo día y la misma oficina.
+      let varios: MovBanco[] | null = null;
+      const grupos = new Map<string, MovBanco[]>();
+      for (const x of cerca.filter((y) => y.abono < c.importe)) { const k = `${x.fecha}|${x.banco}|${oficinaDe(x)}`; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k)!.push(x); }
+      for (const g of Array.from(grupos.values())) {
+        for (let a = 0; a < g.length && !varios; a++) for (let b = a + 1; b < g.length && !varios; b++) {
+          if (igual(g[a].abono + g[b].abono, c.importe)) varios = [g[a], g[b]];
+          else for (let d = b + 1; d < g.length; d++) if (igual(g[a].abono + g[b].abono + g[d].abono, c.importe)) { varios = [g[a], g[b], g[d]]; break; }
+        }
+        if (varios) break;
+      }
+      const partes = varios as MovBanco[] | null;
+      if (partes) { anotar([c], partes, `Suma del efectivo del día = ${partes.length} depósitos del ${dm(partes[0].fecha)}`); continue; }
+      // S3: varios días seguidos depositados juntos.
+      for (let n = 2; n <= 4 && i + n <= ds.length; n++) {
+        const w = ds.slice(i, i + n);
+        if (w.some((x) => hechos.has(x.id)) || dias(w[0].fecha, w[n - 1].fecha) > n + 2) break;
+        const suma = r2(w.reduce((a, x) => a + x.importe, 0));
+        const m = pool().filter((x) => igual(x.abono, suma) && dias(w[n - 1].fecha, x.fecha) >= 0 && dias(w[n - 1].fecha, x.fecha) <= 5).sort(porFechaAsc)[0];
+        if (m) { anotar(w, [m], `Suma del efectivo de ${n} días (${w.map((x) => dm(x.fecha)).join(" + ")}) = un depósito`); break; }
+      }
+    }
+    const atados = plan.reduce((a, p) => a + p.cs.length, 0);
+    const constante = atados >= Math.max(3, Math.ceil(ds.length / 2));
+    let sueltas = 0;
+    for (const p of plan) {
+      if (constante || p.ms.every((m) => sedeDeOficina(m) === sede)) { for (const c of p.cs) tomar(c, p.ms, p.criterio); continue; }
+      sueltas += p.cs.length;
+      for (const c of p.cs) pistaCobro.set(c.id, `Posible, no se considera: ${p.criterio.toLowerCase()} (${p.ms.map(depositoDe).join(" + ")}). Es una coincidencia suelta: solo ${atados} de ${ds.length} días de efectivo de ${sede} calzan con algún depósito`);
+    }
+    if (!constante && ds.length >= 3) avisos.push(`Efectivo de ${sede}: ${ds.length} día(s) sin depósito ubicado por voucher. Por la suma del día solo calzan ${atados} (coincidencias sueltas, no se consideran): los depósitos de esta sede no se distinguen en los extractos subidos. Puede que se depositen junto con otras sedes o varios días a la vez; con los vouchers en el Drive (o los ZIP de las demás sedes) se pueden atar.`);
+    void sueltas;
   }
   const pend = () => transf.filter((c) => !enlace.has(c.id));
   // (C) Transferencias del mismo día y monto; si hay varias iguales, por el nombre del cliente.
@@ -580,7 +644,7 @@ export function conciliarTresVias(ventas: Venta[], cobros: Cobro[], movs: MovBan
   // por conciliado: se muestra como posible, con la diferencia.
   for (const c of efectivo.filter((x) => !enlace.has(x.id) && !pistaCobro.has(x.id))) {
     const tol = Math.max(50, c.importe * 0.03);
-    const m = candidatos(c).filter((x) => !pistaMov.has(x.id) && dias(c.fecha, x.fecha) >= 0 && dias(c.fecha, x.fecha) <= 7 && Math.abs(x.abono - c.importe) <= tol)
+    const m = candidatos(c).filter((x) => !pistaMov.has(x.id) && (c.origen !== "reporte" || sedeDeOficina(x) === c.sede) && dias(c.fecha, x.fecha) >= 0 && dias(c.fecha, x.fecha) <= 7 && Math.abs(x.abono - c.importe) <= tol)
       .sort((a, b) => Math.abs(a.abono - c.importe) - Math.abs(b.abono - c.importe))[0];
     if (!m) continue;
     const dif = r2(c.importe - m.abono);
@@ -596,6 +660,8 @@ export function conciliarTresVias(ventas: Venta[], cobros: Cobro[], movs: MovBan
   const esFinDeMes = (f: string) => Boolean(finPer && f) && dias(f, finPer) >= 0 && dias(f, finPer) < DIAS_BORDE;
   const esInicioDeMes = (f: string) => Boolean(inicioPer && f) && dias(inicioPer, f) >= 0 && dias(inicioPer, f) < DIAS_BORDE;
   const NOTA_FIN = "fin de mes: el depósito puede figurar en los primeros días del mes siguiente";
+  // Efectivo de los últimos días sin depósito (o con voucher de fecha posterior al extracto): queda EN DUDA.
+  const enDuda = (c: Cobro) => c.tipo === "efectivo" && !enlace.has(c.id) && (esFinDeMes(c.fecha) || Boolean(c.voucher?.fecha && finBanco && c.voucher.fecha > finBanco));
   const NOTA_INICIO = "inicio de mes: puede corresponder a ventas del mes anterior";
 
   // Caja virtual por ZIP: medios de pago que casi no aparecen en los extractos subidos → falta una cuenta.
@@ -743,6 +809,7 @@ export function conciliarTresVias(ventas: Venta[], cobros: Cobro[], movs: MovBan
     if (e.criterio === "N° de operación") return `N° de operación ${/[A-Z]/i.test(c.op.replace(/^[A-Z]{1,3}-/i, "")) ? c.op : soloDigitos(c.op) || c.op}`;
     if (e.criterio === "N° de operación del voucher") return `N° de operación ${c.op} (voucher del depósito) + monto ${(c.voucher?.monto ?? c.importe).toFixed(2)}`;
     if (e.criterio === "Fecha y monto del voucher") return `Voucher del depósito: ${dmy(c.voucher?.fecha || m.fecha)} por ${(c.voucher?.monto ?? c.importe).toFixed(2)}${c.op ? ` (op. ${c.op}: el extracto no la trae)` : ""}`;
+    if (/^Suma del efectivo/.test(e.criterio)) return `${e.criterio}: ${e.movs.map((x) => x.abono.toFixed(2)).join(" + ")} el ${dmy(m.fecha)}${oficinaDe(m) ? ` (oficina ${oficinaDe(m)})` : ""}`;
     if (c.tipo === "efectivo") return e.movs.length > 1 ? `${monto} = ${e.movs.map((x) => x.abono.toFixed(2)).join(" + ")} (dos depósitos)` : `${monto} = depósito del ${dmy(m.fecha)}`;
     const nombre = puntosNombre(c, m) >= 1 ? " + nombre del cliente" : "";
     const grupo = /cobros iguales/.test(e.criterio) ? " (varios iguales ese día: cuadran en conjunto)" : "";
@@ -763,7 +830,7 @@ export function conciliarTresVias(ventas: Venta[], cobros: Cobro[], movs: MovBan
   };
   const ncPorClave = new Map(cobros.filter((c) => c.ncClave).map((c) => [c.ncClave!, c]));
   const unificada: FilaUnica[] = [];
-  let nTicket = 0, impTicket = 0;
+  let nTicket = 0, impTicket = 0, nDuda = 0, impDuda = 0;
   ventas.map((v, i) => ({ v, fc: comprobantes[i] })).sort((a, b) => a.v.fecha.localeCompare(b.v.fecha) || a.v.doc.localeCompare(b.v.doc)).forEach(({ v, fc }) => {
     const f = vacia();
     f.cFecha = v.fecha; f.cDoc = v.doc; f.cTipo = TIPO_DOC[v.td] ?? v.td; f.cCliente = v.nombre; f.cTotal = v.td === "07" ? -v.total : v.total;
@@ -792,6 +859,7 @@ export function conciliarTresVias(ventas: Venta[], cobros: Cobro[], movs: MovBan
         else if (fc.estado === "No conciliado" && pistaCobro.has(pr.c.id) && !f.obs.includes("Posible")) f.obs = `${f.obs}. ${pistaCobro.get(pr.c.id)}`;
         if (pr.c.ticket?.obs && !f.obs.includes(pr.c.ticket.obs)) f.obs = `${f.obs}${f.obs ? ". " : ""}${pr.c.ticket.obs}`;
         if (fc.estado === "No conciliado" && pr.c.ticket && /^Cobrado con/.test(fc.motivo)) { f.estado = "Con ticket"; nTicket++; impTicket += v.total; }
+        if (fc.estado === "No conciliado" && /^Cobrado en efectivo/.test(fc.motivo) && cs.filter((x) => x.c.tipo !== "nc" && !enlace.has(x.c.id)).every((x) => enDuda(x.c))) { f.estado = "En duda"; nDuda++; impDuda += v.total; }
       }
     }
     unificada.push(f);
@@ -815,7 +883,7 @@ export function conciliarTresVias(ventas: Venta[], cobros: Cobro[], movs: MovBan
   for (const f of noConc) { const k = f.motivo.replace(/ \(cobro .+? por [\d.]+\)/, "").replace(/ \(tiene nota.*$/, "").replace(/ \(fin de mes.*$/, " — fin de mes (puede estar depositado el mes siguiente)").replace(/:.*$/, ""); const o = (porMotivo[k] = porMotivo[k] ?? { n: 0, importe: 0 }); o.n++; o.importe = r2(o.importe + f.total); }
   const cobrosBanco = filaCobros.filter((f) => f.estado !== "No aplica");
   const porCriterio: Record<string, number> = {};
-  for (const f of cobrosBanco.filter((x) => x.estado === "Conciliado")) { const k = f.criterio.replace(/ \(\d+ cobros.*$/, " (varios iguales el mismo día)"); porCriterio[k] = (porCriterio[k] ?? 0) + 1; }
+  for (const f of cobrosBanco.filter((x) => x.estado === "Conciliado")) { const k = f.criterio.replace(/ \(\d+ cobros.*$/, " (varios iguales el mismo día)").replace(/ \(\d\d\/\d\d[^)]*\)/, "").replace(/ del \d\d\/\d\d$/, ""); porCriterio[k] = (porCriterio[k] ?? 0) + 1; }
   const nombresBanco = Array.from(new Set(movs.map((m) => m.banco)));
   const fechas = ventas.map((v) => v.fecha).sort();
   const resumen: ResumenConciliacion = {
@@ -826,6 +894,7 @@ export function conciliarTresVias(ventas: Venta[], cobros: Cobro[], movs: MovBan
       conciliados: comprobantes.length - noConc.length, importeConciliado: sum(comprobantes.filter((f) => f.estado === "Conciliado").map((f) => ({ v: f.td === "07" ? -f.total : f.total }))),
       noConciliados: noConc.length, importeNoConciliado: sum(noConc.map((f) => ({ v: f.td === "07" ? -f.total : f.total }))), porMotivo,
       ...(nTicket ? { conTicket: nTicket, importeConTicket: r2(impTicket) } : {}),
+      ...(nDuda ? { enDuda: nDuda, importeEnDuda: r2(impDuda) } : {}),
     },
     cobros: {
       total: cobrosBanco.length, importe: sum(cobrosBanco.map((f) => ({ v: f.importe }))),
@@ -837,7 +906,22 @@ export function conciliarTresVias(ventas: Venta[], cobros: Cobro[], movs: MovBan
       return { banco: b, abonos: ab.length, importeAbonos: sum(ab.map((f) => ({ v: f.abono }))), conciliados: co.length, importeConciliado: sum(co.map((f) => ({ v: f.abono }))), noConciliados: nc.length, importeNoConciliado: sum(nc.map((f) => ({ v: f.abono }))), cargos: ca.length, importeCargos: sum(ca.map((f) => ({ v: f.cargo }))) };
     }),
   };
-  return { resumen, unificada, comprobantes, cobros: filaCobros, bancos, porFecha, avisos };
+  // ---- efectivo por día y sede ↔ depósito
+  const filasEfectivo: FilaEfectivo[] = efectivo.slice().sort((a, b) => a.sede.localeCompare(b.sede) || ordenCobro(a, b)).map((c) => {
+    const e = enlace.get(c.id), v = c.voucher, imp = e ? r2(e.movs.reduce((a, m) => a + m.abono, 0)) : null;
+    // Varios días en un depósito: la diferencia se mira contra la suma de esos días.
+    const juntos = e ? efectivo.filter((x) => enlace.get(x.id)?.movs[0] === e.movs[0]) : [c];
+    const base = e ? r2(juntos.reduce((a, x) => a + x.importe, 0)) : c.importe;
+    return {
+      sede: c.sede, fecha: c.fecha, comprobantes: c.docs.length, efectivo: c.importe,
+      voucher: v ? v.operacion : c.origen === "reporte" ? "Sin voucher" : "", voucherFecha: v?.fecha ?? "", voucherMonto: v?.monto ?? null,
+      banco: e ? Array.from(new Set(e.movs.map((m) => m.banco))).join(" + ") : "", bancoFecha: e?.movs[0].fecha ?? "", bancoDesc: e ? Array.from(new Set(e.movs.map((m) => m.desc))).join(" + ") : "",
+      bancoOp: e ? e.movs.map((m) => m.op).filter(Boolean).join(" + ") : "", bancoImporte: imp, diferencia: imp == null ? null : r2(imp - base),
+      estado: e ? "Conciliado" : enDuda(c) ? "En duda" : "No conciliado",
+      como: e ? (juntos.length > 1 ? `${punto2De(c)} — depósito por ${base.toFixed(2)} que cubre ${juntos.length} días` : punto2De(c)) : enDuda(c) ? (pistaCobro.get(c.id) ?? "Efectivo de los últimos días: el depósito puede estar en el extracto del mes siguiente") : pistaCobro.get(c.id) ?? c.nota ?? "Sin depósito por esa suma en los extractos subidos",
+    };
+  });
+  return { resumen, unificada, comprobantes, cobros: filaCobros, bancos, porFecha, avisos, efectivo: filasEfectivo };
 }
 
 /** Lee los archivos subidos (cualquier hoja en cualquier casilla), los clasifica y concilia. */
@@ -949,7 +1033,7 @@ function hoja(wb: ExcelJS.Workbook, nombre: string, cols: { t: string; w: number
   for (const f of filas) {
     const row = ws.addRow(f);
     const e = colEstado >= 0 ? String(f[colEstado] ?? "") : "";
-    const color = e === "No conciliado" ? ROJO : e === "Cargo" || e === "No aplica" ? GRIS : null;
+    const color = e === "No conciliado" ? ROJO : e === "En duda" ? "FFE0F2FE" : e === "Cargo" || e === "No aplica" ? GRIS : null;
     if (color) row.eachCell({ includeEmpty: true }, (c) => { c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: color } }; });
   }
   cols.forEach((c, i) => { const col = ws.getColumn(i + 1); col.width = c.w; if (c.n) col.numFmt = "#,##0.00"; });
@@ -987,7 +1071,7 @@ function hojaUnica(wb: ExcelJS.Workbook, filas: FilaUnica[]) {
   r2h.height = 30;
   for (const f of filas) {
     const row = ws.addRow([fch(f.cFecha), f.cDoc, f.cTipo, f.cCliente, f.cTotal, f.vDoc, f.vCobro, fch(f.vFecha), f.vMedio, f.vImporte, f.vTotalCobro, f.vOp, f.vTicket, f.bBanco, fch(f.bFecha), f.bDesc, f.bOp, f.bImporte, f.estado, f.punto1, f.punto2, f.obs]);
-    const color = f.estado === "No conciliado" ? ROJO : f.estado === "Con ticket" ? "FFFEF3C7" : f.estado === "Cargo" ? GRIS : null;
+    const color = f.estado === "No conciliado" ? ROJO : f.estado === "Con ticket" ? "FFFEF3C7" : f.estado === "En duda" ? "FFE0F2FE" : f.estado === "Cargo" ? GRIS : null;
     if (color) row.eachCell({ includeEmpty: true }, (c) => { c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: color } }; });
     else cols.forEach((c, i) => { if (c.c) row.getCell(i + 1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFBEB" } }; });
   }
@@ -998,6 +1082,14 @@ function hojaUnica(wb: ExcelJS.Workbook, filas: FilaUnica[]) {
 export async function excelConciliacionTresVias(r: ResultadoConciliacion): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   hojaUnica(wb, r.unificada);
+  // ---- Efectivo por día: la suma del efectivo de cada día y sede, atada al depósito del banco.
+  if (r.efectivo?.length) {
+    hoja(wb, "Efectivo por día", [{ t: "Sede", w: 20 }, { t: "Fecha de venta", w: 12 }, { t: "Comprobantes en efectivo", w: 13 }, { t: "EFECTIVO DEL DÍA (suma)", w: 15, n: true },
+      { t: "Voucher: N° operación / clave", w: 24 }, { t: "Voucher: fecha", w: 12 }, { t: "Voucher: monto", w: 13, n: true },
+      { t: "Banco: cuenta", w: 12 }, { t: "Banco: fecha del depósito", w: 13 }, { t: "Banco: concepto · oficina", w: 44 }, { t: "Banco: N° oper.", w: 12 }, { t: "Banco: importe depositado", w: 15, n: true }, { t: "Diferencia (depósito − efectivo)", w: 15, n: true },
+      { t: "Estado", w: 14 }, { t: "Cómo se ató / observación", w: 90 }],
+      r.efectivo.map((f) => [f.sede, fch(f.fecha), f.comprobantes, f.efectivo, f.voucher, fch(f.voucherFecha), f.voucherMonto, f.banco, fch(f.bancoFecha), f.bancoDesc, f.bancoOp, f.bancoImporte, f.diferencia, f.estado, f.como]), 13);
+  }
   // ---- Una hoja por cuenta: el extracto con la columna CONCILIACIÓN (como la arma contabilidad a mano)
   const usados = new Set<string>(["conciliación", "resumen", "por fecha"]);
   for (const b of r.resumen.bancos) {
@@ -1022,6 +1114,7 @@ export async function excelConciliacionTresVias(r: ResultadoConciliacion): Promi
   tit("1. COMPROBANTES DE VENTA (Contabilidad)"); ws.addRow(["", "Cantidad", "Importe S/"]).font = { bold: true };
   lin("Total del registro", s.ventas.total, s.ventas.importe); lin("Conciliados (cobrados y depositados)", s.ventas.conciliados, s.ventas.importeConciliado);
   const rn = lin("NO CONCILIADOS", s.ventas.noConciliados, s.ventas.importeNoConciliado); rn.font = { bold: true, color: { argb: "FFB91C1C" } };
+  if (s.ventas.enDuda) lin("   de ellos, EN DUDA: efectivo de los últimos días (el depósito puede estar en el mes siguiente)", s.ventas.enDuda, s.ventas.importeEnDuda).font = { bold: true, color: { argb: "FF0369A1" } };
   if (s.ventas.conTicket) lin("   de ellos, CON TICKET verificado (cobrados; falta el extracto de su cuenta)", s.ventas.conTicket, s.ventas.importeConTicket).font = { bold: true, color: { argb: "FFB45309" } };
   for (const [k, v] of Object.entries(s.ventas.porMotivo)) lin(`   · ${k}`, v.n, v.importe);
   ws.addRow([]); tit("2. COBROS DE LA CAJA VIRTUAL vs BANCOS"); ws.addRow(["", "Cantidad", "Importe S/"]).font = { bold: true };
