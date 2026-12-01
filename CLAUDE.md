@@ -36,6 +36,12 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
   mueve el registro global y borra los datos SUNAT del RUC anterior (`updateCliente`). La cuenta
   "Utilitarios RTP" edita/elimina desde su lista (`EmpresasRtp.tsx`: RUC con "Consultar SUNAT",
   razón social y Usuario SOL).
+- **Despliegue local de prueba** (`deploy/local/`, en `main` desde c7460f2): `sh deploy/local/iniciar.sh` o
+  `iniciar.bat` crea `.env` con claves al azar, compila con el Dockerfile de la raíz y deja la web en
+  `http://localhost:3000`; Caddy con `tls internal` + `default_sni` publica `https://SITIO_LOCAL` para la red (la
+  cookie de sesión es `Secure`: desde otra PC no sirve `http://IP:3000`). Datos en `deploy/local/datos`,
+  `NOCTURNA_DESACTIVADA=1` (no vigila buzones ni avisa). Pasos en `deploy/local/LEEME.md`. Paquete compilado para el
+  dueño = `git archive` + `.next` sin caché (sin Docker: `npm ci --omit=dev` + `.env.local` + `npm start`).
 - Commits terminan con `Co-Authored-By` y `Claude-Session` (ver git log).
 
 ## Arquitectura
