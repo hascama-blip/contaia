@@ -1,0 +1,55 @@
+# Radar Tributar IA — DESPLIEGUE LOCAL DE PRUEBA (una PC o un servidor de la oficina).
+#   web   → la app completa (se compila sola con el Dockerfile de la raíz). Datos en deploy/local/datos.
+#   caddy → HTTPS con certificado propio, para entrar desde OTRAS máquinas de la red.
+# Uso (desde la carpeta del proyecto):
+#   docker compose -f deploy/local/docker-compose.yml up -d --build
+# Abrir:  http://localhost:3000  (en la misma máquina)   ·   https://IP-DE-ESTA-MAQUINA  (desde la red)
+# Detalle y solución de problemas: deploy/local/LEEME.md
+name: radar-local
+services:
+  web:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: radar-local-web
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    environment:
+      - DATA_DIR=/var/data
+      - PORT=3000
+      - MAX_NAVEGADORES=${MAX_NAVEGADORES:-2}
+      # La copia local NO corre la tarea nocturna (vigilancia del buzón y alertas): eso lo hace producción.
+      - NOCTURNA_DESACTIVADA=${NOCTURNA_DESACTIVADA:-1}
+    volumes:
+      - ./datos:/var/data
+    ports:
+      # Solo esta máquina. Desde la red se entra por Caddy (https), porque la sesión exige conexión segura.
+      - "127.0.0.1:${PUERTO_LOCAL:-3000}:3000"
+    shm_size: "1gb"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 1m
+      timeout: 15s
+      retries: 3
+      start_period: 90s
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: radar-local-caddy
+    restart: unless-stopped
+    depends_on:
+      - web
+    ports:
+      - "${PUERTO_HTTPS:-443}:443"
+    environment:
+      # Nombre o IP con que se entra desde la red (ej. 192.168.1.50 o radar.oficina.lan).
+      - SITIO_LOCAL=${SITIO_LOCAL:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_local_data:/data
+      - caddy_local_config:/config
+
+volumes:
+  caddy_local_data:
+  caddy_local_config:
