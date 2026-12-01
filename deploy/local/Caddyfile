@@ -1,0 +1,19 @@
+# HTTPS local con certificado propio (emitido por el mismo Caddy, sin internet).
+# El navegador avisará "conexión no privada" la primera vez: Avanzado → Continuar.
+# SITIO_LOCAL = IP o nombre de esta máquina en la red (se define en deploy/local/.env).
+{
+	auto_https disable_redirects
+	# Al entrar por IP el navegador no dice a qué sitio va: se usa el certificado de SITIO_LOCAL.
+	default_sni {$SITIO_LOCAL}
+}
+
+https://{$SITIO_LOCAL}, https://localhost {
+	tls internal
+	encode zstd gzip
+	reverse_proxy web:3000 {
+		transport http {
+			read_timeout 900s
+			write_timeout 900s
+		}
+	}
+}

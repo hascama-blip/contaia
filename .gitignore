@@ -26,3 +26,7 @@ yarn-debug.log*
 yarn-error.log*
 .vercel
 *.tsbuildinfo
+
+# Despliegue local de prueba: claves y datos de esa copia
+deploy/local/.env
+deploy/local/datos/
