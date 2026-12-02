@@ -57,6 +57,8 @@ empieza **vacía**: solo existe la cuenta supremo. Borrar esa carpeta = empezar 
 
 1. En producción: panel Supremo → **Copia de seguridad** → descargar el ZIP (o copiar `/var/data` del servidor).
 2. En la copia local: panel Supremo → **Copia de seguridad** → restaurar ese ZIP.
+3. **Reinicia la copia** (`sh deploy/local/iniciar.sh` o `iniciar.bat`). Al restaurar, la sesión se cierra y la
+   contraseña del supremo pasa a ser la de producción; al reiniciar vuelve a valer la de `deploy/local/.env`.
 
 Dos advertencias:
 
