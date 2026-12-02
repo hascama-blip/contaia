@@ -72,7 +72,8 @@ Dos advertencias:
 |---|---|---|
 | Ingreso, empresas, dashboard, informes, PDF | Consulta RUC real (`SUNAT_PROVIDER=decolecta` + `DECOLECTA_TOKEN`) | Pagos en línea (la pasarela llama a una dirección pública) |
 | Todos los utilitarios con archivos (conciliaciones, análisis RTP, cruces, Excel) | SIRE, buzón, ITF, descarga masiva, Caja virtual | Avisos por Telegram y correo |
-| Empresas de simulación (Supremo → Modo simulación): prueban todos los módulos sin SUNAT | | Webhook del RTT |
+| Empresas de simulación (Supremo → Modo simulación): prueban todos los módulos sin SUNAT | Lectura de vouchers escaneados (la primera vez descarga el lector de texto) | Webhook del RTT |
+| Crear trabajadores desde **Equipo** | | Registro de cuentas nuevas y «Olvidé mi contraseña» (necesitan enviar un código por correo) |
 
 Con `SUNAT_PROVIDER=mock` (valor por defecto de la copia) la consulta RUC da datos simulados,
 para probar sin token.
@@ -91,6 +92,7 @@ El paquete ZIP "compilado" trae la carpeta `.next` lista. En una máquina con **
 ```
 npm ci --omit=dev                                  # dependencias de producción
 cp deploy/local/.env.ejemplo .env.local            # completar las tres claves; agregar DATA_DIR=./datos-local
+                                                   # y dejar APP_URL=http://localhost:3000 (el puerto en que corre)
 npm start                                          # http://localhost:3000
 ```
 
@@ -107,4 +109,6 @@ código hay que volver a compilar: `npm ci && npm run build`.
 | "port is already allocated" | El puerto 3000 o el 443 está ocupado: cambiar `PUERTO_LOCAL` / `PUERTO_HTTPS` en `.env`. |
 | No sé la contraseña del supremo | Está en `deploy/local/.env` (`SUPREMO_PASSWORD`). Al cambiarla ahí y reiniciar, se actualiza. |
 | La compilación se queda sin memoria | Dar al menos 4 GB a Docker Desktop (Settings → Resources). |
+| El informe en PDF sale en blanco | Falta `APP_URL=http://localhost:3000` en `deploy/local/.env` (ya viene así en `.env.ejemplo`). Corregir y volver a ejecutar el script. |
+| No llega el código al registrar una cuenta | La copia no envía correos. Crear las cuentas desde el supremo: menú **Equipo** → agregar trabajador (queda activa al instante). |
 | Las consultas a SUNAT fallan | Revisar internet de la máquina; algunas redes de oficina bloquean a SUNAT o exigen proxy. |
