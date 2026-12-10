@@ -89,7 +89,7 @@ function afpPorComision(tasa: number, periodo?: string): Regimen | null {
 }
 
 /** De los conceptos de un trabajador (código → monto) saca sueldo, asignación familiar y régimen. */
-function deConceptos(numDoc: string, con: Map<string, number>, periodo?: string): DatoTrabajador {
+export function deConceptos(numDoc: string, con: Map<string, number>, periodo?: string): DatoTrabajador {
   const d: DatoTrabajador = { numDoc };
   const basico = con.get("0121") ?? 0;
   if (basico > 0) d.sueldo = r2(basico);
