@@ -4,6 +4,8 @@ import { enviarAlerta } from "./alertas";
 import { elegirAvisosBuzon, textoAvisoBuzon } from "./avisosBuzon";
 import { proximosVencimientos } from "./cronogramaSunat";
 import { devenguePorDeclarar, nombrePeriodo } from "./planilla";
+import { estadoKallpa, textoAvisoKallpa } from "./kallpa";
+import { armarProyeccion } from "./proyeccion";
 import { planEfectivo, diasParaVencerPlan } from "./auth";
 import { planIncluye, PLAN_LABEL } from "./modulos";
 import {
@@ -31,6 +33,10 @@ import {
 //      empresas marcadas en el utilitario Planilla (`planilla.avisoAfp`) con afiliados
 //      a AFP. UN mensaje por estudio (la fecha es la misma para todos los empleadores),
 //      3 días antes, 1 día antes y el mismo día. Lo pausa el mismo interruptor del cronograma.
+//  2c) Kallpa Green Manager (pedido del dueño): SOLO las empresas marcadas "gestionar con los
+//      agentes" (`kallpa.activo`). Desde el día 25, una vez al mes, la proyección tributaria del
+//      mes en curso (o que falta extraer el SIRE); el último día del mes, el total del borrador
+//      del PDT 621. No consulta SUNAT: usa lo ya guardado. Lo pausa el interruptor del cronograma.
 //  3) Plan: vence en 7, 3 o 1 día(s), o venció hoy.
 //  Cada alerta se registra para no repetirse (clave única por día/evento).
 
@@ -188,6 +194,27 @@ export async function ejecutarNocturna(opts: { forzar?: boolean } = {}): Promise
           });
           if (env.telegram || env.email) { r.alertasCronograma++; await marcarAlertaEnviada(clave); }
           if (env.errores.length) r.errores.push(`AFPnet (${admin.email}): ${env.errores.join(" · ")}`);
+        }
+      }
+
+      if (admin.alertas?.cronograma !== false) {
+        const hoy = fechaISO(hoyLima());
+        const periodo = hoy.slice(0, 7).replace("-", "");
+        const dia = Number(hoy.slice(8));
+        const ultimoDia = new Date(Number(hoy.slice(0, 4)), Number(hoy.slice(5, 7)), 0).getDate();
+        const tipos: ("proyeccion" | "pdt621")[] = [...(dia >= 25 ? ["proyeccion" as const] : []), ...(dia === ultimoDia ? ["pdt621" as const] : [])];
+        const gestionadas = tipos.length ? (await listClientes(admin.id, { todos: true })).filter((c) => !c.demo && c.kallpa?.activo === true) : [];
+        for (const c of gestionadas) {
+          for (const tipo of tipos) {
+            const clave = `kallpa|${tipo}|${c.id}|${periodo}`;
+            if (await alertaYaEnviada(clave)) continue;
+            try {
+              const { titulo, texto } = textoAvisoKallpa(tipo, estadoKallpa(c, periodo, hoy, armarProyeccion(c, periodo, hoy)));
+              const env = await enviarAlerta(admin, { tipo: "cronograma", titulo, texto, href: `/kallpagreenmanager?cliente=${c.id}&periodo=${periodo}` });
+              if (env.telegram || env.email) { r.alertasCronograma++; await marcarAlertaEnviada(clave); }
+              if (env.errores.length) r.errores.push(`Kallpa ${c.razonSocial}: ${env.errores.join(" · ")}`);
+            } catch (e) { r.errores.push(`Kallpa ${c.razonSocial}: ${e instanceof Error ? e.message : "error"}`); }
+          }
         }
       }
 

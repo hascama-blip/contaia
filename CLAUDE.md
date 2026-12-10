@@ -381,6 +381,32 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
   retención. Apellidos y nombres se separan solos (`partirNombre`, respeta "DE LA CRUZ") y se corrigen en pantalla. Dólares →
   soles con el T.C. SUNAT. Descarga ZIP (los dos + LEEME) o cada archivo. Caso real: ISOLUCION nov-2026 = 30 recibos → 17
   prestadores y 28 líneas, **idénticos byte a byte** a los archivos que el estudio importó en el PLAME 4.7.
+- **Kallpa Green Manager** (`/kallpagreenmanager`; UTILITARIO, clave `kallpa`: supremo o cuentas habilitadas en Supremo; quien lo
+  tiene recibe también `planilla`, `proyeccion` y `honorarios` —`modulosDelEstudio`—). Tablero de **5 agentes por empresa** que
+  REUTILIZAN los módulos de Radar; **no consulta SUNAT por su cuenta** (`src/lib/kallpa.ts` puro: `estadoKallpa`; `KallpaPanel.tsx`;
+  `/api/kallpa` GET estado · POST acciones/documentos). Por defecto muestra el MES EN CURSO.
+  1. **Buzón**: solo LEE el estado de la vigilancia 24 h (`Cliente.vigilancia`, `Cliente.buzon`) y enlaza a la ficha para activarla.
+  2. **Planilla y honorarios**: resumen de `Cliente.planilla` (devengue por declarar, total por AFP, ONP, EsSalud, vencimiento de
+     AFPnet), descarga la planilla y el archivo de AFPnet, enlaza al módulo Planilla (agregar trabajador, días, horas extras) y a
+     honorarios → PLAME.
+  3. **Proyección (día 25)**: `armarProyeccion` del mes + **créditos del PDT 621 del mes anterior** (`creditosDe621`: saldo a favor
+     de IGV = casilla 184 cuando débito − crédito − casilla 145 < 0; percepciones 164; retenciones 165; renta 303 − 312; el lector
+     de PDF guarda los montos SIN signo, por eso el "a favor" se deduce) que se llevan a la proyección con un botón
+     (`aplicarCreditos` → `setPlaneamiento`) + **saldo de la cuenta de detracciones del Banco de la Nación** informado a mano por
+     periodo (`Cliente.kallpa.saldoBn`). `consejoPago`: no sale a pagar · se paga con detracciones · faltan S/ X (cuánto habría que
+     comprar con IGV antes de fin de mes para no tocar la caja, con la advertencia de que solo sirve si son compras reales del
+     giro; la renta no baja con compras) · falta informar el saldo.
+  4. **PDT 621 (fin de mes)**: `borradorPdt621` (casillas 100, 101, 105, 107, 108, 120, 140, 145, 184, 171, 179, 164/165, 189, 301,
+     380/315, 312, 303, 307 y total) en pantalla y en Excel (`kallpaExcel.ts`: PDT 621 · Cómo pagar · Fuentes). Es un BORRADOR.
+  5. **Documentos**: recibe hasta 12 PDF (`clasificarDocumento` por el texto): PDT 621 → `addDeclaracion` (ficha, declaración vs
+     SIRE y créditos para la proyección); DJ anual 710 → `addDeclaracionAnual`; constancia de pago / NPS → `leerPago` (NPS, tributo,
+     periodo, importe); el resto queda registrado. Bandeja en `Cliente.kallpa.documentos` (máx. 200; no se guarda el PDF). PDF de
+     otro RUC: solo supremo y empresas demo (igual que en Declaraciones).
+  **Avisos** (pedido del dueño; bloque 2c de `nocturna.ts`, solo empresas con "Gestionar con los agentes" = `kallpa.activo`, sin
+  demos, pausable con `alertas.cronograma`): desde el día 25, una vez al mes, la proyección del mes (o "falta el SIRE"); el último
+  día del mes, el total del borrador del PDT 621. ⚠️ La extracción del SIRE **no es automática**: necesita la Clave SOL, que no se
+  guarda; el agente avisa y el usuario la extrae con un clic. Hacerla automática = decisión del dueño (usar la clave cifrada de la
+  vigilancia del buzón). ⚠️ Casillas y lectura de NPS por calibrar con una constancia real (probado con PDF armados).
 - **Subidas de más de 10 MB**: Next 15.5 corta en 10 MB todo pedido que pasa por el middleware (el formulario llega
   vacío). `next.config.js` → `experimental.middlewareClientMaxBodySize: "100mb"`. No quitarlo.
 - `src/lib/diagnostico.ts` — motor de hallazgos/score (incluye consistencia declaración vs SIRE).

@@ -286,6 +286,9 @@ export interface Cliente {
   /** Planilla de la empresa (utilitario "Planilla · AFP / ONP"): trabajadores, tasas corregidas
    *  por devengue y si se avisa el vencimiento de AFPnet. Ver lib/planilla.ts. */
   planilla?: import("./planilla").PlanillaEmpresa;
+  /** Kallpa Green Manager: empresa gestionada por los agentes, saldo de detracciones por periodo
+   *  y bandeja de documentos recibidos. Ver lib/kallpa.ts. */
+  kallpa?: import("./kallpa").KallpaEmpresa;
 }
 
 /** Vigilancia nocturna del buzón de una empresa (consentimiento explícito). */

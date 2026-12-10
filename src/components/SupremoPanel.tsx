@@ -35,6 +35,7 @@ const UTILITARIOS_OPC: { key: string; label: string }[] = [
   { key: "proyeccion", label: "Proyección tributaria" },
   { key: "caja-virtual", label: "Caja virtual · reportes por sede" },
   { key: "planilla", label: "Planilla · AFP / ONP y honorarios (PLAME)" },
+  { key: "kallpa", label: "Kallpa Green Manager (5 agentes; incluye planilla, proyección y honorarios)" },
   { key: "honorarios", label: "Solo honorarios (RxH) — pantalla aparte" },
 ];
 
