@@ -55,6 +55,8 @@ export const MODULOS: ModuloDef[] = [
   { key: "proyeccion", nombre: "Proyección tributaria", href: "/herramientas/proyeccion", soloSupremo: true },
   // Caja virtual (cajavirtualvip.com): PDF, Excel y carpeta de Drive de cada día y sede.
   { key: "caja-virtual", nombre: "Caja virtual · reportes por sede", href: "/herramientas/caja-virtual", soloSupremo: true },
+  // Planilla: descuentos AFP/ONP/EsSalud, archivo de carga de AFPnet y honorarios → PLAME (.ps4/.4ta).
+  { key: "planilla", nombre: "Planilla · AFP / ONP y honorarios", href: "/herramientas/planilla", soloSupremo: true },
   // Legacy (no están en el menú; se conservan como solo-supremo)
   // "honorarios" sigue existiendo como permiso (cuentas solo-RTP) y como pestaña
   // dentro de Descarga masiva; su pantalla propia queda para /rtputilitarios.

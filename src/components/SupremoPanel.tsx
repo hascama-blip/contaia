@@ -34,6 +34,7 @@ const UTILITARIOS_OPC: { key: string; label: string }[] = [
   { key: "analisis-rtp", label: "Análisis para RTP" },
   { key: "proyeccion", label: "Proyección tributaria" },
   { key: "caja-virtual", label: "Caja virtual · reportes por sede" },
+  { key: "planilla", label: "Planilla · AFP / ONP y honorarios (PLAME)" },
   { key: "honorarios", label: "Solo honorarios (RxH) — pantalla aparte" },
 ];
 

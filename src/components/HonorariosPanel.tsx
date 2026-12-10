@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePuedeDiag } from "./SupremoContext";
+import PlamePanel from "./PlamePanel";
 import AccesosSol from "./AccesosSol";
 import { getSolPass, getSolUser } from "@/lib/solSession";
 import TiempoAprox, { TIEMPOS } from "./TiempoAprox";
@@ -57,6 +58,7 @@ export default function HonorariosPanel({ clientes, clienteFijo }: { clientes: C
   const [busy, setBusy] = useState(false);
   const [expBusy, setExpBusy] = useState<"" | "xlsx" | "txt" | "detalle">("");
   const [recibos, setRecibos] = useState<Recibo[]>([]);
+  const [verPlame, setVerPlame] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [diagModo, setDiagModo] = useState(false);
@@ -279,6 +281,20 @@ export default function HonorariosPanel({ clientes, clienteFijo }: { clientes: C
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* PLAME: archivos .ps4 y .4ta (PS 4ta categoría) con los recibos ya leídos */}
+      {recibos.length > 0 && !diagModo && sel && (
+        <div className="space-y-3">
+          <div className="card flex flex-wrap items-center justify-between gap-2 p-4">
+            <div>
+              <h3 className="font-semibold text-slate-800">📤 Archivos para el PDT PLAME (.ps4 y .4ta)</h3>
+              <p className="text-[11px] text-slate-500">Importación masiva de PS 4ta Categoría: prestadores y recibos del mes de pago, sin anulados, revertidos ni pendientes de pago.</p>
+            </div>
+            <button className="btn-ghost" onClick={() => setVerPlame((v) => !v)}>{verPlame ? "Ocultar" : "Preparar archivos PLAME"}</button>
+          </div>
+          {verPlame && <PlamePanel ruc={sel.ruc} razonSocial={sel.razonSocial} recibosIniciales={recibos} permitirSubir={false} />}
         </div>
       )}
 

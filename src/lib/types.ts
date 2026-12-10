@@ -283,6 +283,9 @@ export interface Cliente {
   /** Aviso del vencimiento de la declaración mensual por Telegram/correo: SOLO si se marca
    *  esta empresa en Alertas (por defecto no se avisa). */
   avisoVencimiento?: boolean;
+  /** Planilla de la empresa (utilitario "Planilla · AFP / ONP"): trabajadores, tasas corregidas
+   *  por devengue y si se avisa el vencimiento de AFPnet. Ver lib/planilla.ts. */
+  planilla?: import("./planilla").PlanillaEmpresa;
 }
 
 /** Vigilancia nocturna del buzón de una empresa (consentimiento explícito). */

@@ -3,6 +3,7 @@ import { descifrar } from "./cifrado";
 import { enviarAlerta } from "./alertas";
 import { elegirAvisosBuzon, textoAvisoBuzon } from "./avisosBuzon";
 import { proximosVencimientos } from "./cronogramaSunat";
+import { devenguePorDeclarar, nombrePeriodo } from "./planilla";
 import { planEfectivo, diasParaVencerPlan } from "./auth";
 import { planIncluye, PLAN_LABEL } from "./modulos";
 import {
@@ -26,10 +27,15 @@ import {
 //     clave y se avisa.
 //  2) Cronograma: SOLO las empresas marcadas en Alertas (`avisoVencimiento`) que
 //     declaran en 3 días, 1 día u hoy (último dígito).
+//  2b) AFPnet (pedido del dueño): vencimiento de la planilla de aportes, SOLO de las
+//      empresas marcadas en el utilitario Planilla (`planilla.avisoAfp`) con afiliados
+//      a AFP. UN mensaje por estudio (la fecha es la misma para todos los empleadores),
+//      3 días antes, 1 día antes y el mismo día. Lo pausa el mismo interruptor del cronograma.
 //  3) Plan: vence en 7, 3 o 1 día(s), o venció hoy.
 //  Cada alerta se registra para no repetirse (clave única por día/evento).
 
 const DIAS_AVISO_CRONO = [3, 1, 0];
+const DIAS_AVISO_AFP = [3, 1, 0];
 const DIAS_AVISO_PLAN = [7, 3, 1, 0];
 
 export interface ResumenNocturna {
@@ -164,6 +170,24 @@ export async function ejecutarNocturna(opts: { forzar?: boolean } = {}): Promise
           });
           if (env.telegram || env.email) { r.alertasCronograma++; await marcarAlertaEnviada(clave); }
           if (env.errores.length) r.errores.push(`${p.razonSocial}: ${env.errores.join(" · ")}`);
+        }
+      }
+
+      if (admin.alertas?.cronograma !== false) {
+        const conAfp = (await listClientes(admin.id, { todos: true })).filter((c) => !c.demo && c.planilla?.avisoAfp === true && c.planilla.trabajadores.some((t) => t.regimen !== "ONP"));
+        const v = devenguePorDeclarar(fechaISO(hoyLima()));
+        const clave = `afp|${admin.id}|${v.periodo}|${v.dias}`;
+        if (conAfp.length && DIAS_AVISO_AFP.includes(v.dias) && !(await alertaYaEnviada(clave))) {
+          const cuando = v.dias === 0 ? "HOY" : v.dias === 1 ? "MAÑANA" : `en ${v.dias} días`;
+          const nombres = conAfp.slice(0, 12).map((c) => c.razonSocial).join(", ") + (conAfp.length > 12 ? ` y ${conAfp.length - 12} más` : "");
+          const env = await enviarAlerta(admin, {
+            tipo: "cronograma",
+            titulo: `AFPnet vence ${cuando} (${fmtDia(v.fecha)})`,
+            texto: `Devengue ${nombrePeriodo(v.periodo)}${v.oficial ? "" : " · fecha referencial"}. Declara y paga los aportes de ${conAfp.length} empresa${conAfp.length === 1 ? "" : "s"}: ${nombres}. Pasada la fecha, AFPnet cobra intereses moratorios.`,
+            href: "/herramientas/planilla",
+          });
+          if (env.telegram || env.email) { r.alertasCronograma++; await marcarAlertaEnviada(clave); }
+          if (env.errores.length) r.errores.push(`AFPnet (${admin.email}): ${env.errores.join(" · ")}`);
         }
       }
 

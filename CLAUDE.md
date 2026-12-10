@@ -314,6 +314,38 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
   ("OFICINA ANDAH"; los otros 4 vouchers son del 02/11); ATE sin vouchers; de 280 Yape solo 6 aparecen (por nombre):
   no se abonan en estas cuentas → falta el extracto de la cuenta de los Yape y el del BCP (17 depósitos). Bancos en
   PDF/Word: probados solo con extractos armados; el formato real de RTP es este Excel.
+- **Planilla · AFP / ONP y honorarios** (UTILITARIO, clave `planilla`, `/herramientas/planilla`; supremo o cuentas con el
+  utilitario habilitado; `PlanillaPanel.tsx`, `/api/planilla`). **No consulta SUNAT ni AFPnet.** Reproduce el Excel del estudio
+  (`PLANILLA_<mes>_<empresa>.xlsx`: Calculadora · Planilla · AFPnet · Resumen · Tasas). `src/lib/planilla.ts` (puro; la pantalla
+  calcula en vivo con `calcularPlanilla`): ingresos afectos = sueldo × días/30 + asignación familiar (10 % RMV) + horas extras
+  (valor hora = (sueldo + asig. familiar) / 240; 25 % y 35 %) + otros afectos; aporte = 10 % AFP / 13 % ONP; prima de seguro
+  sobre min(ingresos, RMA); comisión sobre flujo (mixta = parte sobre flujo, 0 %); EsSalud 9 % (opción base mínima RMV). Cada
+  concepto se redondea a 2 decimales (`r2` = ROUND de Excel). **Tasas por devengue** (`tasasDelPeriodo`, ⚠️ AJUSTABLE): las del
+  Excel del estudio = SBS oct–dic 2026 (prima 1.37 %, 1.12 % desde ene-2027; RMA 12,732.70; RMV 1,230 desde oct-2026, antes
+  1,130; comisiones Habitat 1.47 · Integra 1.55 · Prima 1.60 · Profuturo 1.69). Fuera de ese trimestre salen como
+  "referenciales" y la pantalla abre el cuadro de tasas; se pueden corregir a mano y se guardan por empresa y devengue.
+  Se guarda por empresa en `Cliente.planilla` (`setPlanilla`: trabajadores, `tasas[AAAAMM]` solo si difieren de las sugeridas,
+  `avisoAfp`); sin empresa elegida calcula y descarga pero no guarda. Entrada: a mano o subiendo el Excel (hoja con «Apellido
+  paterno … Régimen pensionario»; `leerPlanillaExcel`; la hoja "Planilla" que se descarga se puede volver a subir).
+  Salidas (`src/lib/planillaExcel.ts`): **Planilla en Excel** (Planilla · Resumen por AFP/ONP/EsSalud · AFPnet · Tasas) y
+  **Archivo para AFPnet** = carga masiva ("Modelo de archivo para DECLARAR APORTES"): 17 columnas SIN encabezado, solo
+  afiliados a AFP numerados desde 1, CUSPP y documento como texto, nombres en mayúsculas sin tildes (`textoCarga`), columna AFP
+  vacía. Caso real: FENICROM nov-2026 = archivo idéntico celda por celda al que el estudio subió.
+  **Vencimiento de AFPnet** (`VENCE_AFP` = cronograma 2026 para empleadores; si falta el devengue = 5.º día útil del mes
+  siguiente, "referencial"): franja en la pantalla (junto al de PLAME por último dígito del RUC), aviso en Notificaciones del
+  Inicio desde 7 días antes (cuentas con el utilitario) y **aviso nocturno** (pedido del dueño; bloque 2b de `nocturna.ts`):
+  UN mensaje por estudio 3 días antes, 1 día antes y el mismo día, solo con las empresas que marcaron la casilla en el módulo
+  (`planilla.avisoAfp`) y tienen afiliados a AFP; lo pausa el interruptor `alertas.cronograma`.
+  **Honorarios → PDT PLAME (PS 4ta categoría)** (2.ª pestaña y también dentro de la pantalla de honorarios, botón "Preparar
+  archivos PLAME"; `PlamePanel.tsx`, `/api/planilla/plame` con guarda `planilla | comprobantes-xml | honorarios`,
+  `src/lib/plameHonorarios.ts` puro): de los recibos ya extraídos (o del «Detalle en Excel», hoja "Detalle"/"Reporte SUNAT",
+  `leerDetalleRecibos`) arma `0601AAAAMM<RUC>.ps4` (Estructura 7: `06|RUC|AP.PATERNO|AP.MATERNO|NOMBRES|1|0|`) y `.4ta`
+  (Estructura 20: `06|RUC|R|E001|00000016|1500.00|dd/mm/aaaa emisión|dd/mm/aaaa pago|ind. retención|||`), ANSI (latin1), CRLF en
+  cada línea. No se exportan ANULADOS, REVERTIDOS ni PENDIENTES DE PAGO (pendiente > 0 en SUNAT; manda la fecha de PAGO, que
+  por defecto es la de emisión y se edita), ni los prestadores sin recibos válidos. Indicador de retención = el recibo trae
+  retención. Apellidos y nombres se separan solos (`partirNombre`, respeta "DE LA CRUZ") y se corrigen en pantalla. Dólares →
+  soles con el T.C. SUNAT. Descarga ZIP (los dos + LEEME) o cada archivo. Caso real: ISOLUCION nov-2026 = 30 recibos → 17
+  prestadores y 28 líneas, **idénticos byte a byte** a los archivos que el estudio importó en el PLAME 4.7.
 - **Subidas de más de 10 MB**: Next 15.5 corta en 10 MB todo pedido que pasa por el middleware (el formulario llega
   vacío). `next.config.js` → `experimental.middlewareClientMaxBodySize: "100mb"`. No quitarlo.
 - `src/lib/diagnostico.ts` — motor de hallazgos/score (incluye consistencia declaración vs SIRE).
