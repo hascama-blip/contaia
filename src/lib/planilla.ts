@@ -179,6 +179,8 @@ export interface Trabajador {
   ceseRl: "S" | "N";
   excepcion: string;
   tipoTrabajo: string;
+  /** Dato que el Agente Documentos dedujo y falta confirmar (sale como observación hasta que se confirme). */
+  porConfirmar?: string;
 }
 
 const texto = (v: unknown, max = 60) => String(v ?? "").replace(/[\u0000-\u001f\u007f|]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
@@ -231,6 +233,7 @@ export function limpiarTrabajador(v: any, i = 0): Trabajador {
     rlVigente: sn(v?.rlVigente, "S"), inicioRl: sn(v?.inicioRl, "N"), ceseRl: sn(v?.ceseRl, "N"),
     excepcion: EXCEPCIONES.some((e) => e.codigo === exc) ? exc : "",
     tipoTrabajo: TIPOS_TRABAJO.some((t) => t.codigo === tt) ? tt : "N",
+    ...(texto(v?.porConfirmar, 200) ? { porConfirmar: texto(v?.porConfirmar, 200) } : {}),
   };
 }
 
@@ -357,6 +360,7 @@ const nombreDe = (t: Trabajador) => [t.apPaterno, t.apMaterno, t.nombres].filter
 
 function observar(t: Trabajador, c: CalculoTrabajador, tasas: Tasas): string[] {
   const o: string[] = [];
+  if (t.porConfirmar) o.push(`Por confirmar: ${t.porConfirmar}`);
   if (!t.apPaterno || !t.nombres) o.push("Falta apellido paterno o nombres");
   if (!t.numDoc) o.push("Falta el N° de documento");
   else if (t.tipoDoc === 0 && !/^\d{8}$/.test(t.numDoc)) o.push("El DNI debe tener 8 dígitos");

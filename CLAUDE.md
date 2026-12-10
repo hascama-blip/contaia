@@ -398,10 +398,30 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
      giro; la renta no baja con compras) · falta informar el saldo.
   4. **PDT 621 (fin de mes)**: `borradorPdt621` (casillas 100, 101, 105, 107, 108, 120, 140, 145, 184, 171, 179, 164/165, 189, 301,
      380/315, 312, 303, 307 y total) en pantalla y en Excel (`kallpaExcel.ts`: PDT 621 · Cómo pagar · Fuentes). Es un BORRADOR.
-  5. **Documentos**: recibe hasta 12 PDF (`clasificarDocumento` por el texto): PDT 621 → `addDeclaracion` (ficha, declaración vs
+  5. **Documentos**: recibe PDF, Excel, archivos de PLAME / T-Registro o un ZIP (ver abajo; `clasificarDocumento` por el texto): PDT 621 → `addDeclaracion` (ficha, declaración vs
      SIRE y créditos para la proyección); DJ anual 710 → `addDeclaracionAnual`; constancia de pago / NPS → `leerPago` (NPS, tributo,
      periodo, importe); el resto queda registrado. Bandeja en `Cliente.kallpa.documentos` (máx. 200; no se guarda el PDF). PDF de
      otro RUC: solo supremo y empresas demo (igual que en Declaraciones).
+  **Agente Documentos con ZIP y trabajadores del PLAME** (pedido del dueño; `src/lib/kallpaDocs.ts` → `procesarDocumentos`,
+  `src/lib/plameLectura.ts` puro): se entrega un **ZIP con carpetas** (se abre con `descomprimirSeguro`, un nivel de ZIP dentro de
+  ZIP, sin `__MACOSX` ni ocultos; máx. 150 archivos y 80 MB por envío) o archivos sueltos, y cada uno se reconoce y se reparte:
+  PDT 621 / DJ anual / pago (como antes) · **PLAME en PDF** (`esPdfPlame` → `leerPlamePdf`: un bloque por trabajador "DNI n°
+  APELLIDOS NOMBRES ACTIVO…", régimen "SPP HABITAT…"/"19990", CUSPP y conceptos 0121, 0201, 0601, 0606, 0607, 0608) · **PLAME
+  `.rem`** (`0601AAAAMM<RUC>.rem`: tipo doc | N° doc | concepto | devengado | pagado; ONP si 0607, AFP si 0608; comisión 0601 = 0 →
+  mixta; con comisión, la AFP se deduce por el % y queda "por confirmar") · **T-Registro** `RP_<RUC>.ide` (apellidos y nombres),
+  `.tra` (CUSPP por su forma, remuneración básica), `.per` (tipo de registro 4 = régimen pensionario: 02 ONP, 21 Integra, 23
+  Profuturo, 24 Prima, 25 Habitat; tipo 1 con fecha fin = baja) · **Excel de AFPnet** (`leerAfpnetExcel`: CUSPP, documento,
+  nombres, remuneración; no dice cuál AFP) · **Excel de planilla** (`leerPlanillaExcel`) · **Detalle de honorarios en Excel** →
+  `kallpa.rh[periodo]` para el PLAME. `unirTrabajadores` junta las fuentes por N° de documento (o por nombre si no hay): manda
+  la planilla en Excel, luego lo mensual más reciente (PDF / .rem), luego T-Registro y AFPnet; un régimen LEÍDO pisa a uno
+  deducido. A la **planilla fija** van básico, asignación familiar, régimen, comisión y CUSPP; los ingresos variables del mes
+  (horas extras, bonos) y las bajas NO se cargan, solo se informan. Lo deducido queda en `Trabajador.porConfirmar` (observación
+  en Planilla hasta que se cambie el régimen o se pulse "Ya lo revisé"). **Empresa sin planilla → se crea sola; con planilla →
+  queda una PROPUESTA** (`kallpa.propuesta`; `compararTrabajadores`: nuevos, con cambios, ausentes) y se aplica con "Actualizar
+  la planilla" (`fusionarTrabajadores`: actualiza y agrega, no borra a nadie ni toca días/horas). Archivos de otro RUC (por el
+  nombre `0601…<RUC>` o el RUC del PDF): solo supremo y demos. ⚠️ Los formatos `.rem/.ide/.tra/.per` siguen el Anexo 3 de la
+  Planilla Electrónica y el PDF es lectura heurística: **probados con archivos ARMADOS (17 comprobaciones), por calibrar con
+  PLAME y T-Registro reales**; el Excel de AFPnet y la planilla en Excel sí se probaron con los archivos reales de FENICROM.
   **Agentes AUTÓNOMOS** (pedido del dueño: "que lo saque solo, todo sea autónomo"; `src/lib/kallpaAuto.ts`, llamado desde el
   bloque 2c de `nocturna.ts` con `ejecutarAgentesKallpa(hoy)`; solo empresas con "Gestionar con los agentes" = `kallpa.activo`,
   de cualquier estudio —también las del supremo—, sin demos). **No piden la Clave SOL**: usan la que la empresa guardó CIFRADA
