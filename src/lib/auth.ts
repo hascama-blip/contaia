@@ -227,7 +227,9 @@ export async function modulosDelEstudio(u: Usuario): Promise<Set<string>> {
   const base = modulosDePlan(planEfectivo(admin));
   // Utilitarios habilitados por el supremo a esta cuenta (guardados en modulos).
   const utilGranted = (admin?.modulos ?? []).filter((k) => UTILITARIO_KEYS.includes(k));
-  return new Set([...base, ...utilGranted]);
+  // Kallpa Green Manager reutiliza estos módulos: quien lo tiene, los tiene.
+  const implicados = utilGranted.includes("kallpa") ? ["planilla", "proyeccion", "honorarios"] : [];
+  return new Set([...base, ...utilGranted, ...implicados]);
 }
 
 /** ¿Puede ingresar a la plataforma? El supremo siempre; un operador si su

@@ -2288,6 +2288,20 @@ export async function setPlanilla(clienteId: string, planilla: NonNullable<Clien
 });
 }
 
+/** Cambia lo que Kallpa Green Manager guarda de la empresa (activo, saldo BN, documentos). */
+export async function patchKallpa(clienteId: string, cambio: (k: NonNullable<Cliente["kallpa"]>) => void): Promise<Cliente | null> {
+  return conBloqueoStore(async () => {
+  const store = await readStore();
+  const cliente = store.clientes.find((c) => c.id === clienteId);
+  if (!cliente) return null;
+  const k = { ...(cliente.kallpa ?? {}) };
+  cambio(k);
+  cliente.kallpa = k;
+  await writeStore(store);
+  return cliente;
+});
+}
+
 export async function setDiagnostico(
   clienteId: string,
   diagnostico: Diagnostico

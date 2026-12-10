@@ -57,6 +57,9 @@ export const MODULOS: ModuloDef[] = [
   { key: "caja-virtual", nombre: "Caja virtual · reportes por sede", href: "/herramientas/caja-virtual", soloSupremo: true },
   // Planilla: descuentos AFP/ONP/EsSalud, archivo de carga de AFPnet y honorarios → PLAME (.ps4/.4ta).
   { key: "planilla", nombre: "Planilla · AFP / ONP y honorarios", href: "/herramientas/planilla", soloSupremo: true },
+  // Kallpa Green Manager: 5 agentes (buzón, planilla, proyección del día 25, PDT 621 y documentos).
+  // Quien lo tiene habilitado recibe también planilla, proyección y honorarios (ver modulosDelEstudio).
+  { key: "kallpa", nombre: "Kallpa Green Manager", href: "/kallpagreenmanager", soloSupremo: true },
   // Legacy (no están en el menú; se conservan como solo-supremo)
   // "honorarios" sigue existiendo como permiso (cuentas solo-RTP) y como pestaña
   // dentro de Descarga masiva; su pantalla propia queda para /rtputilitarios.
