@@ -259,11 +259,11 @@ export default function PlanillaPanel({ clientes, inicialId }: { clientes: Clien
                           <td className="px-2 py-1.5 text-center"><input type="checkbox" checked={t.asigFamiliar} onChange={(e) => editar(t.id, { asigFamiliar: e.target.checked })} /></td>
                           <td className="px-1 py-1 text-right"><input className={`${celda} ${numero}`} type="number" step="0.01" min="0" value={t.otros || ""} onChange={(e) => editar(t.id, { otros: Math.max(0, Number(e.target.value) || 0) })} /></td>
                           <td className="px-1 py-1">
-                            <select className={celda} value={t.regimen} onChange={(e) => editar(t.id, { regimen: e.target.value as Regimen })}>{REGIMENES.map((x) => <option key={x}>{x}</option>)}</select>
+                            <select className={celda} value={t.regimen} onChange={(e) => editar(t.id, { regimen: e.target.value as Regimen, porConfirmar: undefined })}>{REGIMENES.map((x) => <option key={x}>{x}</option>)}</select>
                           </td>
                           <td className="px-1 py-1">
                             {afp
-                              ? <select className={celda} value={t.comision} onChange={(e) => editar(t.id, { comision: e.target.value === "Mixta" ? "Mixta" : "Flujo" })}><option>Flujo</option><option>Mixta</option></select>
+                              ? <select className={celda} value={t.comision} onChange={(e) => editar(t.id, { comision: e.target.value === "Mixta" ? "Mixta" : "Flujo", porConfirmar: undefined })}><option>Flujo</option><option>Mixta</option></select>
                               : <span className="px-1 text-slate-300">—</span>}
                           </td>
                           <td className="px-2 py-1.5 text-right font-medium tabular-nums">{soles(c.ingresos)}</td>
@@ -306,6 +306,7 @@ export default function PlanillaPanel({ clientes, inicialId }: { clientes: Clien
                                 </div>
                               )}
                               {observaciones.map((o) => <div key={o} className="mt-1 text-[11px] font-medium text-amber-700">⚠ {o}</div>)}
+                              {t.porConfirmar && <button className="mt-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100" onClick={() => editar(t.id, { porConfirmar: undefined })}>✓ Ya lo revisé, está correcto</button>}
                             </td>
                           </tr>
                         ),

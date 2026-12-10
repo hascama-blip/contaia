@@ -14,10 +14,16 @@
 import type { Cliente, CasillaDeclaracion, DeclaracionMensual } from "./types";
 import type { Proyeccion } from "./proyeccion";
 import type { ResultadoPlan } from "./planeamiento";
+import { compararTrabajadores } from "./plameLectura";
 import { AFPS, calcularPlanilla, devenguePorDeclarar, estadoAfp, tasasDelPeriodo, type VenceAfp } from "./planilla";
 
-export type TipoDocumento = "pdt621" | "dj-anual" | "pago" | "otro";
+export type TipoDocumento = "pdt621" | "dj-anual" | "pago" | "plame" | "tregistro" | "planilla" | "afpnet" | "honorarios" | "otro";
 export const TIPO_DOC_LABEL: Record<TipoDocumento, string> = {
+  plame: "PLAME",
+  tregistro: "T-Registro",
+  planilla: "Planilla (Excel)",
+  afpnet: "Archivo de AFPnet",
+  honorarios: "Recibos por honorarios",
   pdt621: "PDT 621 · declaración mensual",
   "dj-anual": "DJ anual (Formulario 710)",
   pago: "Constancia de pago / NPS",
@@ -66,6 +72,9 @@ export interface KallpaEmpresa {
   activo?: boolean;
   /** Corridas automáticas por paso, fase y periodo (se conservan las últimas 30). */
   auto?: Record<string, RegistroAuto>;
+  /** Trabajadores que el Agente Documentos leyó (PLAME, T-Registro, AFPnet…) y que difieren de la
+   *  planilla guardada: esperan a que alguien pulse «Actualizar la planilla». */
+  propuesta?: { at: string; origen: string; periodo?: string; trabajadores: import("./planilla").Trabajador[]; bajas?: string[] };
   /** Recibos por honorarios extraídos por el agente, por periodo AAAAMM (últimos 3). */
   rh?: Record<string, { at: string; recibos: ReciboGuardado[] }>;
   /** Saldo de la cuenta de detracciones (Banco de la Nación) informado por periodo AAAAMM. */
@@ -318,6 +327,10 @@ export interface EstadoKallpa {
     trabajadores: number; afp: number; onp: number; neto: number; costo: number; totalAfp: number; onpAporte: number; essalud: number;
     porAfp: { afp: string; afiliados: number; total: number }[];
     devengue: string; vence: VenceAfp | null; guardadaAt: string | null;
+    /** Trabajadores leídos de los documentos que difieren de la planilla guardada. */
+    propuesta: { at: string; origen: string; total: number; nuevos: string[]; cambios: string[]; ausentes: string[]; bajas: string[]; porConfirmar: number } | null;
+    /** Trabajadores de la planilla con datos deducidos por confirmar. */
+    porConfirmar: number;
   };
   proyeccion: EstadoAgente & {
     fuentes: Proyeccion["fuentes"]; resultado: ResultadoPlan | null; base: string | null;
@@ -373,7 +386,13 @@ export function estadoKallpa(c: Cliente, periodo: string, hoy: string, p: Proyec
     totalAfp: rp?.afp.total.total ?? 0, onpAporte: rp?.onp.aporte ?? 0, essalud: rp?.essalud.aporte ?? 0,
     porAfp: rp ? AFPS.filter((a) => rp.afp[a].afiliados).map((a) => ({ afp: a, afiliados: rp.afp[a].afiliados, total: rp.afp[a].total })) : [],
     devengue: dev.periodo, vence, guardadaAt: pl?.at ?? null,
+    propuesta: k.propuesta ? (() => {
+      const c = compararTrabajadores(pl?.trabajadores ?? [], k.propuesta!.trabajadores);
+      return { at: k.propuesta!.at, origen: k.propuesta!.origen, total: k.propuesta!.trabajadores.length, nuevos: c.nuevos, cambios: c.cambios, ausentes: c.ausentes, bajas: k.propuesta!.bajas ?? [], porConfirmar: k.propuesta!.trabajadores.filter((t) => t.porConfirmar).length };
+    })() : null,
+    porConfirmar: (pl?.trabajadores ?? []).filter((t) => t.porConfirmar).length,
   };
+  if (planilla.propuesta && planilla.semaforo !== "alerta") { planilla.semaforo = "atencion"; planilla.detalle.push(`El Agente Documentos leyó ${planilla.propuesta.total} trabajador(es) de ${planilla.propuesta.origen} con diferencias frente a la planilla.`); }
 
   // 5 · Documentos (antes que 3: lo alimenta)
   const ant = periodoAnterior(periodo);
@@ -384,7 +403,7 @@ export function estadoKallpa(c: Cliente, periodo: string, hoy: string, p: Proyec
   const lista = (k.documentos ?? []).slice().sort((a, b) => b.at.localeCompare(a.at));
   const documentos: EstadoKallpa["documentos"] = {
     semaforo: declAnt ? "ok" : "atencion",
-    titulo: `${mensuales.length} PDT 621 · ${anuales.length} DJ anual(es) · ${lista.filter((d) => d.tipo === "pago").length} pago(s)`,
+    titulo: `${mensuales.length} PDT 621 · ${anuales.length} DJ anual(es) · ${lista.filter((d) => d.tipo === "pago").length} pago(s) · ${lista.filter((d) => ["plame", "tregistro", "planilla", "afpnet"].includes(d.tipo)).length} de planilla`,
     detalle: [
       declAnt ? `PDT 621 de ${mesDe(ant)} recibido: alimenta la proyección de ${mesDe(periodo)}.` : `Falta el PDT 621 de ${mesDe(ant)}: con él se sabe si hay saldo a favor o percepciones por aplicar.`,
       ...(anuales.length ? [`DJ anual más reciente: ${anuales[0]}.`] : ["Aún no hay DJ anual (Formulario 710): sirve para el coeficiente de renta."]),

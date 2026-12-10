@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { bloqueoModulo } from "@/lib/acceso";
 import { getClienteAutorizado, getCurrentUser, esSupremo } from "@/lib/auth";
-import { addDeclaracion, addDeclaracionAnual, newId, patchKallpa, setPlaneamiento } from "@/lib/db";
+import { patchKallpa, setPlaneamiento, setPlanilla } from "@/lib/db";
+import { procesarDocumentos } from "@/lib/kallpaDocs";
+import { fusionarTrabajadores } from "@/lib/plameLectura";
 import { esClienteDemo } from "@/lib/demoRutas";
 import { hoyLima } from "@/lib/fechas";
 import { logAccion } from "@/lib/auditoria";
 import { armarProyeccion } from "@/lib/proyeccion";
-import { extraerTextoPdf, parseDeclaracion } from "@/lib/declaracion";
-import { extraerFilasPdf, parseAnual } from "@/lib/declaracionAnual";
-import { clasificarDocumento, creditosDe621, estadoKallpa, leerPago, mesDe, periodoAnterior, MAX_DOCUMENTOS, type DocumentoKallpa } from "@/lib/kallpa";
+import { creditosDe621, estadoKallpa, mesDe, periodoAnterior } from "@/lib/kallpa";
 import { excelPdt621 } from "@/lib/kallpaExcel";
 import { correrPaso, plameGuardado } from "@/lib/kallpaAuto";
 import { zipPlame } from "@/lib/plameArchivos";
@@ -19,8 +19,8 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 const PERIODO = /^\d{4}(0[1-9]|1[0-2])$/;
-const MAX_PDF = 15 * 1024 * 1024;
-const MAX_ARCHIVOS = 12;
+const MAX_ARCHIVOS = 40;
+const MAX_LOTE = 80 * 1024 * 1024;
 const limpio = (v: unknown, max: number) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 const soles = (n: number) => `S/ ${n.toLocaleString("es-PE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -39,7 +39,8 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ estado: estado(cliente, periodo), hoy: hoyLima() });
 }
 
-// POST formulario { cliente, periodo, file… }  → Agente 5: recibe PDF (PDT 621, DJ anual, constancias de pago).
+// POST formulario { cliente, periodo, file… }  → Agente 5: recibe PDF, Excel, archivos de PLAME / T-Registro o un ZIP con
+//                                                carpetas; reconoce cada uno y alimenta a los demás (kallpaDocs.ts).
 // POST JSON { accion, cliente, periodo, … }:
 //   activar { valor }        → la empresa entra/sale de la gestión de los agentes (avisos del 25 y fin de mes)
 //   saldoBn { monto | null } → saldo de la cuenta de detracciones del periodo
@@ -48,6 +49,7 @@ export async function GET(req: NextRequest) {
 //   quitarDoc { docId }      → saca un documento de la bandeja (no borra la declaración ya cargada)
 //   ejecutar { que: "sire" | "rh" } → el agente lo hace AHORA con la Clave SOL guardada (sin escribirla)
 //   plame                    → .ps4 y .4ta con los recibos por honorarios que el agente extrajo
+//   usarPropuesta / descartarPropuesta → aplica (o descarta) los trabajadores leídos de los documentos
 export async function POST(req: NextRequest) {
   const _b = await bloqueoModulo("kallpa"); if (_b) return _b;
   const tipo = req.headers.get("content-type") ?? "";
@@ -60,72 +62,16 @@ export async function POST(req: NextRequest) {
     const periodo = String(form.get("periodo") ?? "");
     if (!PERIODO.test(periodo)) return NextResponse.json({ error: "Periodo inválido (AAAAMM)." }, { status: 400 });
     const files = form.getAll("file").filter((f): f is File => f instanceof File && f.size > 0).slice(0, MAX_ARCHIVOS);
-    if (!files.length) return NextResponse.json({ error: "Adjunta al menos un PDF." }, { status: 400 });
+    if (!files.length) return NextResponse.json({ error: "Adjunta al menos un archivo (PDF, Excel, archivos de PLAME o un ZIP con todo)." }, { status: 400 });
+    if (files.reduce((n, f) => n + f.size, 0) > MAX_LOTE) return NextResponse.json({ error: "El envío supera los 80 MB: divídelo en dos." }, { status: 400 });
     const usuario = await getCurrentUser();
-    // PDF de OTRO contribuyente: solo el supremo y las empresas de simulación (igual que en Declaraciones).
-    const permiteOtroRuc = esSupremo(usuario) || esClienteDemo(cliente);
-    const deOtroRuc = (texto: string, ruc?: string) => !permiteOtroRuc && Boolean(ruc) && ruc !== cliente.ruc && !texto.replace(/\s/g, "").includes(cliente.ruc);
-
-    const resultados: { archivo: string; ok: boolean; tipo?: string; mensaje: string }[] = [];
-    const nuevos: DocumentoKallpa[] = [];
-    for (const file of files) {
-      const nombre = limpio(file.name, 120) || "documento.pdf";
-      if (!/\.pdf$/i.test(nombre)) { resultados.push({ archivo: nombre, ok: false, mensaje: "Solo se reciben PDF." }); continue; }
-      if (file.size > MAX_PDF) { resultados.push({ archivo: nombre, ok: false, mensaje: "Supera los 15 MB." }); continue; }
-      try {
-        const buf = Buffer.from(await file.arrayBuffer());
-        const texto = await extraerTextoPdf(buf);
-        const base = { id: newId(), nombre, at: new Date().toISOString(), por: usuario?.nombre ? limpio(usuario.nombre, 60) : undefined };
-        if (!texto.trim()) {
-          nuevos.push({ ...base, tipo: "otro", nota: "PDF sin texto (escaneo): quedó registrado, pero no se pudo leer. Ingresa sus datos a mano en Declaraciones." });
-          resultados.push({ archivo: nombre, ok: true, tipo: "otro", mensaje: "Escaneo sin texto: registrado, no se pudo leer." });
-          continue;
-        }
-        const clase = clasificarDocumento(texto, nombre);
-        if (clase === "pdt621") {
-          const d = parseDeclaracion(texto);
-          if (deOtroRuc(texto, d.ruc)) { resultados.push({ archivo: nombre, ok: false, mensaje: `Es de otro RUC (${d.ruc}); esta empresa es ${cliente.ruc}. No se cargó.` }); continue; }
-          if (!/^\d{6}$/.test(d.periodo)) {
-            nuevos.push({ ...base, tipo: "pdt621", nota: "No se detectó el periodo: cárgala en Declaraciones de la ficha para indicar el mes." });
-            resultados.push({ archivo: nombre, ok: true, tipo: clase, mensaje: "PDT 621 sin periodo detectado: registrado, complétalo en la ficha." });
-            continue;
-          }
-          await addDeclaracion(cliente.id, { ...d, id: newId(), fuente: "pdf", archivoNombre: nombre, cargadoAt: base.at });
-          const cr = creditosDe621(d);
-          const sig = d.periodo.endsWith("12") ? `${Number(d.periodo.slice(0, 4)) + 1}01` : String(Number(d.periodo) + 1);
-          const nota = `Ventas ${soles(d.ventasBase)} · compras ${soles(d.comprasBase)}. ${cr?.hay ? `Deja para ${mesDe(sig)}: ${cr.detalle.join(" · ")}.` : "No deja saldo a favor ni percepciones."} Alimenta: Proyección y Declaración vs SIRE.`;
-          nuevos.push({ ...base, tipo: "pdt621", periodo: d.periodo, nota, datos: { "Ventas (base)": d.ventasBase, "IGV ventas": d.ventasIgv, "Compras (base)": d.comprasBase, "IGV compras": d.comprasIgv, Casillas: d.casillas.length } });
-          resultados.push({ archivo: nombre, ok: true, tipo: clase, mensaje: `PDT 621 de ${mesDe(d.periodo)} cargado (${d.casillas.length} casillas).` });
-        } else if (clase === "dj-anual") {
-          const filas = await extraerFilasPdf(buf);
-          const a = parseAnual(filas);
-          if (deOtroRuc(texto, a.ruc)) { resultados.push({ archivo: nombre, ok: false, mensaje: `Es de otro RUC (${a.ruc}); esta empresa es ${cliente.ruc}. No se cargó.` }); continue; }
-          if (!/^\d{4}$/.test(a.ejercicio ?? "")) {
-            nuevos.push({ ...base, tipo: "dj-anual", nota: "No se detectó el ejercicio: cárgala en la ficha (DJ anual)." });
-            resultados.push({ archivo: nombre, ok: true, tipo: clase, mensaje: "DJ anual sin ejercicio detectado: registrada." });
-            continue;
-          }
-          await addDeclaracionAnual(cliente.id, { ...a, id: newId(), fuente: "pdf", archivoNombre: nombre, cargadoAt: base.at });
-          nuevos.push({ ...base, tipo: "dj-anual", periodo: a.ejercicio, nota: `${Object.keys(a.valores).length} casillas leídas. Alimenta: comparativo año vs año e informe de gerencia.`, datos: { Casillas: Object.keys(a.valores).length } });
-          resultados.push({ archivo: nombre, ok: true, tipo: clase, mensaje: `DJ anual ${a.ejercicio} cargada.` });
-        } else if (clase === "pago") {
-          const pg = leerPago(texto);
-          nuevos.push({ ...base, tipo: "pago", periodo: pg.periodo, datos: pg.datos, nota: Object.keys(pg.datos).length ? Object.entries(pg.datos).map(([k, v]) => `${k}: ${typeof v === "number" ? soles(v) : v}`).join(" · ") : "Constancia registrada (no se reconocieron sus datos)." });
-          resultados.push({ archivo: nombre, ok: true, tipo: clase, mensaje: "Constancia de pago registrada." });
-        } else {
-          nuevos.push({ ...base, tipo: "otro", nota: "Documento registrado (no es PDT 621, DJ anual ni constancia de pago)." });
-          resultados.push({ archivo: nombre, ok: true, tipo: clase, mensaje: "Registrado como otro documento." });
-        }
-      } catch {
-        resultados.push({ archivo: nombre, ok: false, mensaje: "No se pudo leer el PDF." });
-      }
-    }
-    if (nuevos.length) {
-      await patchKallpa(cliente.id, (k) => { k.documentos = [...nuevos, ...(k.documentos ?? [])].slice(0, MAX_DOCUMENTOS); });
-      await logAccion({ area: "Kallpa Green Manager", accion: "Recibió documentos", clienteId: cliente.id, clienteNombre: cliente.razonSocial, detalle: nuevos.map((d) => `${d.tipo}${d.periodo ? " " + d.periodo : ""}`).join(", ").slice(0, 200) });
-    }
+    const entradas = await Promise.all(files.map(async (f) => ({ nombre: limpio(f.name, 200) || "documento", data: Buffer.from(await f.arrayBuffer()) })));
+    // Documento de OTRO contribuyente: solo el supremo y las empresas de simulación (igual que en Declaraciones).
+    const r = await procesarDocumentos(cliente, entradas, { permiteOtroRuc: esSupremo(usuario) || esClienteDemo(cliente), por: usuario?.nombre ? limpio(usuario.nombre, 60) : undefined });
+    const leidos = r.resultados.filter((x) => x.ok);
+    if (leidos.length) await logAccion({ area: "Kallpa Green Manager", accion: "Recibió documentos", clienteId: cliente.id, clienteNombre: cliente.razonSocial, detalle: `${leidos.length} archivo(s): ${Array.from(new Set(leidos.map((x) => x.tipo))).join(", ")}`.slice(0, 200) });
     const act = await getClienteAutorizado(cliente.id);
-    return NextResponse.json({ resultados, estado: act ? estado(act, periodo) : null });
+    return NextResponse.json({ resultados: r.resultados, avisos: r.avisos, planilla: r.planilla, estado: act ? estado(act, periodo) : null });
   }
 
   const body = await req.json().catch(() => ({}));
@@ -178,6 +124,16 @@ export async function POST(req: NextRequest) {
     return new NextResponse(zipPlame(r) as unknown as BodyInit, {
       headers: { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="PLAME-4ta-${cliente.ruc}-${periodo}.zip"`, "Cache-Control": "no-store" },
     });
+  }
+  if (accion === "usarPropuesta" || accion === "descartarPropuesta") {
+    const pr = cliente.kallpa?.propuesta;
+    if (!pr) return NextResponse.json({ error: "No hay trabajadores pendientes de aplicar." }, { status: 400 });
+    if (accion === "usarPropuesta") {
+      await setPlanilla(cliente.id, { ...(cliente.planilla ?? { trabajadores: [] }), trabajadores: fusionarTrabajadores(cliente.planilla?.trabajadores ?? [], pr.trabajadores), at: new Date().toISOString() });
+      await logAccion({ area: "Kallpa Green Manager", accion: "Actualizó la planilla con los documentos", clienteId: cliente.id, clienteNombre: cliente.razonSocial, detalle: `${pr.trabajadores.length} trabajador(es) de ${pr.origen}`.slice(0, 200) });
+    }
+    await patchKallpa(cliente.id, (k) => { delete k.propuesta; });
+    return responder();
   }
   if (accion === "quitarDoc") {
     const docId = String(body?.docId ?? "");

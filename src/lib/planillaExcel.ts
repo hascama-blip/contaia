@@ -297,3 +297,28 @@ export async function leerDetalleRecibos(buf: Buffer | ArrayBuffer): Promise<{ r
   }
   return { recibos: [], hoja: "" };
 }
+
+/** Trabajadores desde un archivo de carga de AFPnet (17 columnas; con o sin encabezado): nombres, documento, CUSPP y
+ *  remuneración asegurable. El archivo no dice cuál AFP es. */
+export async function leerAfpnetExcel(buf: Buffer | ArrayBuffer): Promise<import("./plameLectura").DatoTrabajador[]> {
+  const wb = await abrir(buf);
+  for (const ws of wb.worksheets) {
+    const out: import("./plameLectura").DatoTrabajador[] = [];
+    for (let i = 1; i <= Math.min(ws.rowCount, MAX_TRABAJADORES + 5); i++) {
+      const row = ws.getRow(i);
+      const cuspp = String(valor(row.getCell(2))).trim().toUpperCase();
+      const doc = valor(row.getCell(4));
+      const numDoc = (typeof doc === "number" ? String(Math.round(doc)) : String(doc)).trim();
+      const rem = valor(row.getCell(12));
+      if (!/^\d{6}[A-Z]{5}\d$/.test(cuspp) || !/^[0-9A-Za-z]{6,15}$/.test(numDoc) || typeof rem !== "number") continue;
+      const tipo = Number(valor(row.getCell(3)));
+      out.push({
+        numDoc, tipoDoc: Number.isInteger(tipo) && tipo >= 0 && tipo <= 10 ? tipo : 0, cuspp,
+        apPaterno: String(valor(row.getCell(5))).trim(), apMaterno: String(valor(row.getCell(6))).trim(), nombres: String(valor(row.getCell(7))).trim(),
+        ...(rem > 0 ? { sueldo: rem } : {}), afpSinNombre: true, baja: String(valor(row.getCell(8))).trim().toUpperCase() === "N" ? true : undefined,
+      });
+    }
+    if (out.length) return out;
+  }
+  return [];
+}
