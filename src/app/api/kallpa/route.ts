@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
     const periodo = String(form.get("periodo") ?? "");
     if (!PERIODO.test(periodo)) return NextResponse.json({ error: "Periodo inválido (AAAAMM)." }, { status: 400 });
     const files = form.getAll("file").filter((f): f is File => f instanceof File && f.size > 0).slice(0, MAX_ARCHIVOS);
-    if (!files.length) return NextResponse.json({ error: "Adjunta al menos un archivo (PDF, Excel, archivos de PLAME o un ZIP con todo)." }, { status: 400 });
+    if (!files.length) return NextResponse.json({ error: "Adjunta al menos un archivo (PDF, Excel, Word, texto o un ZIP con todo)." }, { status: 400 });
     if (files.reduce((n, f) => n + f.size, 0) > MAX_LOTE) return NextResponse.json({ error: "El envío supera los 80 MB: divídelo en dos." }, { status: 400 });
     const usuario = await getCurrentUser();
     const entradas = await Promise.all(files.map(async (f) => ({ nombre: limpio(f.name, 200) || "documento", data: Buffer.from(await f.arrayBuffer()) })));
@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
     const leidos = r.resultados.filter((x) => x.ok);
     if (leidos.length) await logAccion({ area: "Kallpa Green Manager", accion: "Recibió documentos", clienteId: cliente.id, clienteNombre: cliente.razonSocial, detalle: `${leidos.length} archivo(s): ${Array.from(new Set(leidos.map((x) => x.tipo))).join(", ")}`.slice(0, 200) });
     const act = await getClienteAutorizado(cliente.id);
-    return NextResponse.json({ resultados: r.resultados, avisos: r.avisos, planilla: r.planilla, estado: act ? estado(act, periodo) : null });
+    return NextResponse.json({ resultados: r.resultados, avisos: r.avisos, planilla: r.planilla, sire: r.sire, estado: act ? estado(act, periodo) : null });
   }
 
   const body = await req.json().catch(() => ({}));

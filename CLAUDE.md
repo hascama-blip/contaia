@@ -387,6 +387,39 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
   nombre `0601…<RUC>` o el RUC del PDF): solo supremo y demos. ⚠️ Los formatos `.rem/.ide/.tra/.per` siguen el Anexo 3 de la
   Planilla Electrónica y el PDF es lectura heurística: **probados con archivos ARMADOS (17 comprobaciones), por calibrar con
   PLAME y T-Registro reales**; el Excel de AFPnet y la planilla en Excel sí se probaron con los archivos reales de FENICROM.
+  **Agente Documentos LIBRE, calibrado con documentos reales** (pedido del dueño: "que sea libre y se suba cualquier formato,
+  pdt, excel, word y zip"; caso real CORPORACION LOOK PERU oct-2026 = 2 ZIP + 1 Excel + 2 PDF → 20 archivos, todos reconocidos).
+  Nada se rechaza por su tipo: lo que no se sabe leer (imagen, .doc, texto suelto) queda registrado en la bandeja. El envío es
+  SIEMPRE de la empresa elegida (se rechaza lo que trae otro RUC, salvo supremo y demos).
+  · **PDF en columnas** (`src/lib/pdfLayout.ts` → `pdftotext -layout` de poppler-utils, ya en el Dockerfile; sin poppler cae a
+    unpdf): los formularios de SUNAT son tablas y con unpdf la casilla queda lejos de su monto (el 621 real daba 9 casillas; en
+    columnas, 29). `src/lib/docLectura.ts` (puro; `claseSunat` por el texto):
+    – **Constancia NPS** (`leerNps`): N° de pago SUNAT, "pago hasta el dd/mm/aaaa", tributos `3121-RENTA…`/`1011-IGV…` con su
+      importe y total → `kallpa.nps` (lo que falta pagar; NO es constancia de pago) → Agente PDT 621.
+    – **Constancia Formulario 0621 / 0601** (`leerConstanciaFormulario`): N° de orden, periodo, tributos y total; en el 0601 N° de
+      trabajadores y de 4ta → `kallpa.declarado[AAAAMM].f621 / .f601` ("ya consta declarado" en el Agente PDT 621 con la
+      diferencia contra el borrador; "último PLAME presentado" en el Agente Planilla).
+    – **Detalle de casillas del 621** ("PDT IGV - RENTA MENSUAL · DECLARACIÓN PAGO"; `casillasDeLayout`: código de 3 dígitos +
+      monto en la misma línea, con signo) → `addDeclaracion` con `detalleVentas`/`detalleCompras`.
+    – **Constancia de recepción del RVIE / RCE** (`leerRecepcion`): registros, anotación y totales → `Cliente.sire` del periodo
+      (`setSireResumen`, presentado = "Propuesta Aceptada"). "Propuesta de casillas - vista comparada" (CVC): solo se registra.
+  · **SIRE en TXT** (`LE<RUC><AAAAMM>00140400…` ventas / `…080400…` compras, separado por "|", con encabezado "CAR SUNAT … Serie
+    del CDP") **o en una hoja de Excel** con ese encabezado (`tablaSire` en `src/lib/docExcel.ts`): se valida con
+    `sireDesdeDetalle` y va a `Cliente.sireDetalle["ventas|compras-AAAAMM"]` (`setSireDetalleCache`; el TXT manda sobre la hoja).
+    Con eso la proyección y el borrador del PDT 621 del mes se arman SIN entrar a SUNAT. Sin constancia de recepción, el resumen
+    sale de sumar el detalle (solo si no había uno guardado).
+  · **Excel del estudio, hoja por hoja** (`matricesDeExcel`; `.xls` con la librería `xlsx`): reportes del PLAME pegados (R01
+    ingresos · R04 "S.P.P. Aporte Obligatorio / Comisión / Seguro"; `trabajadoresDeReportes` busca cada bloque "Documento de
+    Identidad | Apellido Paterno | Apellido Materno | Nombres | Sit.") → trabajadores; R12 "Rentas de Cuarta Categoría"
+    (`recibosDeR12`) → `kallpa.rh`; hoja de cálculo del estudio (`calculoDelEstudio`) → solo se informa en la bandeja.
+  · **Word .docx**: se lee su texto (`leerDocx`) y se trata igual que un PDF.
+  · **Régimen y datos del periodo declarado → proyección** (solo si nadie guardó `planeamiento[AAAAMM]`): régimen por el código
+    de tributo (`regimenDeTributo`: 3121 MYPE, 3111 General, 3311 RER, 4131 RUS) y, del 621, coeficiente (380), saldo a favor
+    anterior (145), percepciones (171 + 168), retenciones (179 + 176) y saldo de renta (303); el mes siguiente los hereda.
+  Caso real (15 comprobaciones): SIRE oct = ventas 56 cp / base 20,432.28 / IGV 3,677.78 y compras 88 cp / 7,099.38 / 1,190.29,
+  iguales a las constancias; 621 = 29 casillas; planilla = 3 trabajadores y EsSalud S/ 585 = lo declarado en el PLAME; el
+  borrador da IGV 2,487.49 frente a 2,479 declarado (el crédito fiscal declarado, 1,199, es mayor que el IGV del SIRE, 1,190.29).
+  ⚠️ El PLAME en PDF tipo boletas (R08) y los `.rem`/T-Registro siguen sin muestra real (ver abajo).
   **Agentes AUTÓNOMOS** (pedido del dueño: "que lo saque solo, todo sea autónomo"; `src/lib/kallpaAuto.ts`, llamado desde el
   bloque 2c de `nocturna.ts` con `ejecutarAgentesKallpa(hoy)`; solo empresas con "Gestionar con los agentes" = `kallpa.activo`,
   de cualquier estudio —también las del supremo—, sin demos). **No piden la Clave SOL**: usan la que la empresa guardó CIFRADA

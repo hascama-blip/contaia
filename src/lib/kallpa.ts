@@ -17,8 +17,12 @@ import type { ResultadoPlan } from "./planeamiento";
 import { compararTrabajadores } from "./plameLectura";
 import { AFPS, calcularPlanilla, devenguePorDeclarar, estadoAfp, tasasDelPeriodo, type VenceAfp } from "./planilla";
 
-export type TipoDocumento = "pdt621" | "dj-anual" | "pago" | "plame" | "tregistro" | "planilla" | "afpnet" | "honorarios" | "otro";
+export type TipoDocumento = "pdt621" | "dj-anual" | "pago" | "nps" | "constancia" | "sire" | "calculo" | "plame" | "tregistro" | "planilla" | "afpnet" | "honorarios" | "otro";
 export const TIPO_DOC_LABEL: Record<TipoDocumento, string> = {
+  nps: "NPS · número de pago SUNAT",
+  constancia: "Constancia de presentación",
+  sire: "SIRE (registro / constancia)",
+  calculo: "Cálculo del estudio",
   plame: "PLAME",
   tregistro: "T-Registro",
   planilla: "Planilla (Excel)",
@@ -66,12 +70,23 @@ export interface ReciboGuardado {
   rentaBruta: string; impRenta: string; pendiente: string; rentaBrutaSoles?: number | null;
 }
 
+export interface NpsGuardado { nps: string; periodo: string; hasta: string; total: number; tributos: { codigo: string; nombre: string; monto: number }[]; at: string }
+export interface ConstanciaGuardada {
+  orden: string; fecha: string; total: number; tributos: { codigo: string; nombre: string; monto: number }[]; at: string;
+  /** Solo PLAME (0601). */
+  trabajadores?: number; cuarta?: number;
+}
+
 /** Lo que guarda Kallpa por empresa (`Cliente.kallpa`). */
 export interface KallpaEmpresa {
   /** Empresa gestionada por los agentes: trabajan solos (día 25 y cierre de mes) y avisan. */
   activo?: boolean;
   /** Corridas automáticas por paso, fase y periodo (se conservan las últimas 30). */
   auto?: Record<string, RegistroAuto>;
+  /** NPS (números de pago SUNAT) recibidos: qué hay que pagar, cuánto y hasta cuándo (últimos 24). */
+  nps?: NpsGuardado[];
+  /** Lo que consta como PRESENTADO por periodo AAAAMM, según las constancias recibidas (últimos 24). */
+  declarado?: Record<string, { f621?: ConstanciaGuardada; f601?: ConstanciaGuardada }>;
   /** Trabajadores que el Agente Documentos leyó (PLAME, T-Registro, AFPnet…) y que difieren de la
    *  planilla guardada: esperan a que alguien pulse «Actualizar la planilla». */
   propuesta?: { at: string; origen: string; periodo?: string; trabajadores: import("./planilla").Trabajador[]; bajas?: string[] };
@@ -328,6 +343,8 @@ export interface EstadoKallpa {
     porAfp: { afp: string; afiliados: number; total: number }[];
     devengue: string; vence: VenceAfp | null; guardadaAt: string | null;
     /** Trabajadores leídos de los documentos que difieren de la planilla guardada. */
+    /** Último PLAME (0601) que consta presentado. */
+    plame: (ConstanciaGuardada & { periodo: string }) | null;
     propuesta: { at: string; origen: string; total: number; nuevos: string[]; cambios: string[]; ausentes: string[]; bajas: string[]; porConfirmar: number } | null;
     /** Trabajadores de la planilla con datos deducidos por confirmar. */
     porConfirmar: number;
@@ -338,7 +355,13 @@ export interface EstadoKallpa {
     /** Hoy ya es 25 o más del mes del periodo (toca proyectar). */
     toca: boolean;
   };
-  pdt: EstadoAgente & { filas: FilaPdt[]; total: number | null; cierre: Proyeccion["cierre"] };
+  pdt: EstadoAgente & {
+    filas: FilaPdt[]; total: number | null; cierre: Proyeccion["cierre"];
+    /** Lo que ya consta como declarado en el PDT 621 de este periodo (constancia o casillas recibidas). */
+    declarado: { orden: string; fecha: string; igv: number | null; renta: number | null; total: number } | null;
+    /** NPS recibidos de este periodo: lo que falta pagar y hasta cuándo. */
+    nps: (NpsGuardado & { vencido: boolean })[];
+  };
   documentos: EstadoAgente & { lista: DocumentoKallpa[]; mensuales: string[]; anuales: string[]; faltaAnterior: boolean };
 }
 
@@ -386,6 +409,7 @@ export function estadoKallpa(c: Cliente, periodo: string, hoy: string, p: Proyec
     totalAfp: rp?.afp.total.total ?? 0, onpAporte: rp?.onp.aporte ?? 0, essalud: rp?.essalud.aporte ?? 0,
     porAfp: rp ? AFPS.filter((a) => rp.afp[a].afiliados).map((a) => ({ afp: a, afiliados: rp.afp[a].afiliados, total: rp.afp[a].total })) : [],
     devengue: dev.periodo, vence, guardadaAt: pl?.at ?? null,
+    plame: (() => { const ps = Object.entries(k.declarado ?? {}).filter(([, v]) => v.f601).sort((a, b) => b[0].localeCompare(a[0])); return ps.length ? { ...ps[0][1].f601!, periodo: ps[0][0] } : null; })(),
     propuesta: k.propuesta ? (() => {
       const c = compararTrabajadores(pl?.trabajadores ?? [], k.propuesta!.trabajadores);
       return { at: k.propuesta!.at, origen: k.propuesta!.origen, total: k.propuesta!.trabajadores.length, nuevos: c.nuevos, cambios: c.cambios, ausentes: c.ausentes, bajas: k.propuesta!.bajas ?? [], porConfirmar: k.propuesta!.trabajadores.filter((t) => t.porConfirmar).length };
@@ -441,7 +465,26 @@ export function estadoKallpa(c: Cliente, periodo: string, hoy: string, p: Proyec
       ...(p.cuadra ? [] : ["El resumen del SIRE y el detalle no cuadran: revisa antes de declarar."]),
     ],
     filas, total: r?.totalAPagar ?? null, cierre: p.cierre,
+    declarado: (() => {
+      const f = k.declarado?.[periodo]?.f621;
+      const d = (c.declaraciones ?? []).find((x) => x.periodo === periodo && !x.noPresento);
+      const cas = (cod: string) => { const x = d?.casillas?.find((y) => y.codigo === cod); return x ? Math.max(0, x.monto) : null; };
+      const monto = (cod: string) => f?.tributos.find((t) => t.codigo === cod)?.monto ?? null;
+      const igv = monto("1011") ?? cas("188") ?? cas("184"), renta = f?.tributos.find((t) => /^3[13]/.test(t.codigo) && t.codigo !== "3042" && t.codigo !== "3052")?.monto ?? cas("324") ?? cas("304");
+      if (!f && igv == null && renta == null) return null;
+      return { orden: f?.orden ?? "", fecha: f?.fecha ?? "", igv, renta, total: f?.total ?? r2((igv ?? 0) + (renta ?? 0)) };
+    })(),
+    nps: (k.nps ?? []).filter((n) => n.periodo === periodo).map((n) => ({ ...n, vencido: Boolean(n.hasta) && n.hasta < hoy })),
   };
+  // Ya declarado: el vencimiento dejó de ser una alerta.
+  if (pdt.declarado && pdt.semaforo !== "inactivo") pdt.semaforo = "ok";
+  if (pdt.declarado) pdt.detalle.unshift(`Ya consta declarado${pdt.declarado.orden ? ` (N° de orden ${pdt.declarado.orden})` : ""}: IGV ${pdt.declarado.igv == null ? "—" : S(pdt.declarado.igv)} · renta ${pdt.declarado.renta == null ? "—" : S(pdt.declarado.renta)} · total ${S(pdt.declarado.total)}.`);
+  if (pdt.declarado && r && Math.abs(r.totalAPagar - pdt.declarado.total) > 1) {
+    pdt.detalle.push(`El borrador da ${S(r.totalAPagar)} y se declaró ${S(pdt.declarado.total)}: diferencia de ${S(Math.abs(r.totalAPagar - pdt.declarado.total))}${pdt.declarado.igv != null ? ` (IGV del borrador ${S(r.igvAPagar)} frente a ${S(pdt.declarado.igv)} declarado; crédito fiscal según el SIRE ${S(r.creditoFiscal)})` : ""}. Revisa de dónde viene.`);
+    if (pdt.semaforo === "ok") pdt.semaforo = "atencion";
+  }
+  for (const n of pdt.nps) pdt.detalle.push(`NPS ${n.nps}: ${S(n.total)} (${n.tributos.map((t) => t.nombre).join(" + ")}) · ${n.vencido ? `su vigencia terminó el ${fechaCorta(n.hasta)}: si no se pagó, hay que generar otro` : `pagar hasta el ${fechaCorta(n.hasta)}`}.`);
+  if (pdt.nps.some((n) => !n.vencido) && pdt.semaforo === "ok") pdt.semaforo = "atencion";
 
   const auto = Object.entries(k.auto ?? {}).filter(([clave]) => clave.endsWith(`|${periodo}`))
     .map(([clave, reg]) => ({ clave, paso: clave.split("|")[0], fase: clave.split("|")[1], reg })).sort((a, b) => b.reg.at.localeCompare(a.reg.at));

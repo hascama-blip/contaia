@@ -64,6 +64,7 @@ export default function KallpaPanel({ clientes, inicialId, inicialPeriodo }: { c
   const [error, setError] = useState<string | null>(null);
   const [hecho, setHecho] = useState<string | null>(null);
   const [notaPlanilla, setNotaPlanilla] = useState<string | null>(null);
+  const [notaSire, setNotaSire] = useState<string | null>(null);
   const [saldo, setSaldo] = useState("");
   const [subida, setSubida] = useState<{ archivo: string; ok: boolean; mensaje: string }[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -81,7 +82,7 @@ export default function KallpaPanel({ clientes, inicialId, inicialPeriodo }: { c
     } catch (x) { setError(x instanceof Error ? x.message : "Error de red."); setE(null); }
     finally { setCargando(false); }
   }, [id, periodo]);
-  useEffect(() => { setSubida([]); setHecho(null); setNotaPlanilla(null); void cargar(); }, [cargar]);
+  useEffect(() => { setSubida([]); setHecho(null); setNotaPlanilla(null); setNotaSire(null); void cargar(); }, [cargar]);
   // Al volver de otro módulo (extraer el SIRE, cargar la planilla…) se actualiza solo.
   useEffect(() => {
     const alVolver = () => { if (document.visibilityState === "visible") void cargar(); };
@@ -119,14 +120,14 @@ export default function KallpaPanel({ clientes, inicialId, inicialPeriodo }: { c
 
   async function subir(files: FileList | null) {
     if (!files?.length) return;
-    setBusy("subir"); setError(null); setSubida([]); setNotaPlanilla(null);
+    setBusy("subir"); setError(null); setSubida([]); setNotaPlanilla(null); setNotaSire(null);
     try {
       const fd = new FormData(); fd.append("cliente", id); fd.append("periodo", periodo);
       Array.from(files).slice(0, 40).forEach((f) => fd.append("file", f));
       const res = await fetch("/api/kallpa", { method: "POST", body: fd });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || "No se pudieron recibir los documentos.");
-      setSubida([...(j.avisos ?? []).map((m: string) => ({ archivo: "Aviso", ok: false, mensaje: m })), ...(j.resultados ?? [])]); setNotaPlanilla(j.planilla ?? null); if (j.estado) recibir(j.estado);
+      setSubida([...(j.avisos ?? []).map((m: string) => ({ archivo: "Aviso", ok: false, mensaje: m })), ...(j.resultados ?? [])]); setNotaPlanilla(j.planilla ?? null); setNotaSire(j.sire ?? null); if (j.estado) recibir(j.estado);
     } catch (x) { setError(x instanceof Error ? x.message : "Error de red."); }
     finally { setBusy(""); if (inputRef.current) inputRef.current.value = ""; }
   }
@@ -218,6 +219,12 @@ export default function KallpaPanel({ clientes, inicialId, inicialPeriodo }: { c
                 </div>
               </div>
             )}
+            {e.planilla.plame && (
+              <div className="mb-2 rounded-lg bg-slate-50 px-3 py-1.5 text-[12px] text-slate-700">
+                Último PLAME presentado: <b>{mesDe(e.planilla.plame.periodo)}</b> · N° de orden {e.planilla.plame.orden} · {e.planilla.plame.trabajadores ?? "?"} trabajador(es){e.planilla.plame.cuarta ? `, ${e.planilla.plame.cuarta} de 4ta` : ""} · {e.planilla.plame.tributos.filter((t) => t.monto > 0).map((t) => `${t.nombre} ${soles(t.monto)}`).join(" · ") || "sin deuda"}
+                {e.planilla.plame.trabajadores != null && e.planilla.trabajadores > 0 && e.planilla.plame.trabajadores !== e.planilla.trabajadores && <span className="font-semibold text-amber-700"> · la planilla guardada tiene {e.planilla.trabajadores}</span>}
+              </div>
+            )}
             {e.planilla.porConfirmar > 0 && <div className="mb-2 rounded-lg bg-amber-50 px-3 py-1.5 text-[12px] font-medium text-amber-900">{e.planilla.porConfirmar} trabajador(es) con datos por confirmar: ábrelos en Planilla.</div>}
             {e.planilla.vence && e.planilla.afp > 0 && (
               <div className={`rounded-lg px-3 py-1.5 text-[12px] font-medium ${e.planilla.vence.estado === "en-plazo" ? "bg-emerald-50 text-emerald-800" : e.planilla.vence.estado === "urgente" ? "bg-amber-50 text-amber-900" : "bg-red-50 text-red-700"}`}>
@@ -304,6 +311,15 @@ export default function KallpaPanel({ clientes, inicialId, inicialPeriodo }: { c
             <div className="mt-3 flex flex-wrap gap-2">
               <button className={btnVerde} disabled={busy !== "" || !e.pdt.filas.length} onClick={() => accion("pdt621")}>{busy === "pdt621" ? "Generando…" : "⬇ Borrador del PDT 621 en Excel"}</button>
             </div>
+            {e.pdt.nps.length > 0 && (
+              <div className="mt-3 space-y-1">
+                {e.pdt.nps.map((n) => (
+                  <div key={n.nps} className={`rounded-lg px-3 py-1.5 text-[12px] ${n.vencido ? "bg-slate-100 text-slate-600" : "bg-amber-50 text-amber-900"}`}>
+                    <b>NPS {n.nps}</b> · {soles(n.total)} ({n.tributos.map((t) => `${t.nombre} ${soles(t.monto)}`).join(" + ")}) · {n.vencido ? "su vigencia terminó el" : "pagar hasta el"} <b>{fecha(n.hasta)}</b>{n.vencido ? " (si no se pagó, hay que generar otro)" : ""}
+                  </div>
+                ))}
+              </div>
+            )}
             <p className="mt-2 text-[11px] text-slate-400">Borrador para llenar el formulario: verifica cada casilla antes de presentar.</p>
           </Agente>
 
@@ -323,17 +339,18 @@ export default function KallpaPanel({ clientes, inicialId, inicialPeriodo }: { c
 
           {/* 5 · Documentos */}
           <div className="xl:col-span-2">
-            <Agente n={5} nombre="Agente Documentos" que="Recibe un ZIP o archivos sueltos (PDT 621, DJ anual, pagos, PLAME, T-Registro, AFPnet, planillas); los reconoce y alimenta a los demás agentes" {...e.documentos}>
+            <Agente n={5} nombre="Agente Documentos" que="Recibe cualquier archivo de la empresa (PDF, Excel, Word, texto o ZIP); reconoce qué es cada uno y alimenta a los demás agentes" {...e.documentos}>
               <div className="flex flex-wrap items-center gap-3">
                 <label className={`${btnVerde} cursor-pointer ${busy ? "pointer-events-none opacity-50" : ""}`}>
                   {busy === "subir" ? "Leyendo documentos…" : "⬆ Entregar documentos o un ZIP"}
-                  <input ref={inputRef} type="file" accept=".zip,.pdf,.xlsx,.rem,.ide,.tra,.per,.jor,.snl,.ps4,.4ta" multiple className="hidden" onChange={(x) => subir(x.target.files)} />
+                  <input ref={inputRef} type="file" multiple className="hidden" onChange={(x) => subir(x.target.files)} />
                 </label>
                 <span className="text-[11px] text-slate-500">
-                  Un <b>ZIP con carpetas</b> o archivos sueltos: PDT 621, DJ anual, constancias de pago, <b>PLAME</b> (PDF o .rem), T-Registro (.ide .tra .per), archivo de AFPnet, planilla y detalle de honorarios en Excel.
-                  Se reconoce solo qué es cada uno y se reparte: saldos a favor → proyección, trabajadores → planilla, recibos → PLAME.
+                  <b>Cualquier archivo de {e.empresa.razonSocial}</b>: PDF, Excel, Word, texto o un <b>ZIP con carpetas</b>. Se reconoce por su contenido —PDT 621 y sus constancias, NPS, SIRE (registros y
+                  constancias), PLAME, T-Registro, AFPnet, planillas, honorarios, DJ anual— y se reparte: SIRE y saldos a favor → proyección y PDT 621 · trabajadores → planilla · recibos → PLAME. Lo que no se sabe leer queda registrado.
                 </span>
               </div>
+              {notaSire && <div className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-[12px] font-medium text-emerald-900">📊 {notaSire}</div>}
               {notaPlanilla && <div className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-[12px] font-medium text-emerald-900">👥 {notaPlanilla}</div>}
               {subida.length > 0 && (
                 <ul className="sin-barra mt-2 max-h-56 space-y-0.5 overflow-auto text-[12px]">{subida.map((s, i) => <li key={i} className={s.ok ? "text-emerald-700" : "text-red-600"}>{s.ok ? "✓" : "✗"} <b>{s.archivo}</b>: {s.mensaje}</li>)}</ul>
