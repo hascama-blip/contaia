@@ -3,6 +3,9 @@ import { requireUser, studioId, planDelEstudio, diasParaVencerPlan, esSupremo } 
 import { getRecordatorios, listClientes, listAvisos, getUserById } from "@/lib/db";
 import { PLAN_LABEL } from "@/lib/modulos";
 import { proximosVencimientos } from "@/lib/cronogramaSunat";
+import { tieneModulo } from "@/lib/acceso";
+import { hoyLima } from "@/lib/fechas";
+import { devenguePorDeclarar, fraseVence, nombrePeriodo } from "@/lib/planilla";
 
 export const runtime = "nodejs";
 
@@ -42,6 +45,20 @@ export async function GET() {
   const sinDiag = clientes.filter((c) => c.sunat && !c.diagnostico).length;
   if (sinDiag > 0) autos.push({ tipo: "info", titulo: `${sinDiag} empresa(s) sin diagnóstico`, texto: "Ejecuta el Reporte analítico para obtener su score de riesgo.", href: "/clientes" });
   if (clientes.length === 0) autos.push({ tipo: "info", titulo: "Aún no tienes empresas registradas", texto: "Crea la primera para empezar a trabajar.", href: "/clientes/nuevo" });
+
+  // AFPnet: vencimiento de la planilla de aportes (cuentas con el utilitario Planilla), desde 7 días antes.
+  if (await tieneModulo(user, "planilla").catch(() => false)) {
+    const v = devenguePorDeclarar(hoyLima());
+    if (v.dias <= 7) {
+      const conAfp = clientes.filter((c) => c.planilla?.trabajadores?.some((t) => t.regimen !== "ONP")).length;
+      autos.unshift({
+        tipo: v.dias <= 3 ? "alerta" : "info",
+        titulo: `AFPnet · ${nombrePeriodo(v.periodo)}: ${fraseVence(v)}`,
+        texto: `${conAfp ? `${conAfp} empresa(s) con afiliados a AFP en su planilla. ` : ""}Declara y paga los aportes${v.oficial ? "" : " (fecha referencial: 5.º día útil)"}.`,
+        href: "/herramientas/planilla",
+      });
+    }
+  }
 
   return NextResponse.json({
     plan: { id: plan, nombre: PLAN_LABEL[plan], vence: admin?.planVence ?? null, dias: diasPlan },

@@ -2276,6 +2276,18 @@ export async function setPlaneamiento(
 });
 }
 
+/** Guarda la planilla de la empresa (trabajadores, tasas por devengue, aviso de AFPnet). */
+export async function setPlanilla(clienteId: string, planilla: NonNullable<Cliente["planilla"]>): Promise<Cliente | null> {
+  return conBloqueoStore(async () => {
+  const store = await readStore();
+  const cliente = store.clientes.find((c) => c.id === clienteId);
+  if (!cliente) return null;
+  cliente.planilla = planilla;
+  await writeStore(store);
+  return cliente;
+});
+}
+
 export async function setDiagnostico(
   clienteId: string,
   diagnostico: Diagnostico
