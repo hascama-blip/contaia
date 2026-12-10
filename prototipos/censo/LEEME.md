@@ -213,6 +213,14 @@ claude.ai (base de datos, archivos, usuario, avisos en vivo) para correr el port
 - Probar en local: `DATOS=/tmp/censo node servidor/servidor.js` → `http://localhost:3000`.
 
 ## Web pública del centro comercial (raíz del dominio)
+
+> **Apagada desde diciembre de 2026** (pedido de la directiva): el dominio es solo el portal del padrón.
+> Con la web apagada, `/`, `/ofertas`, `/tiendas`, `/consulta`, `/tienda/:id` y `/editar-sitio` redirigen a
+> `/login` (o a `/portal` si ya hay sesión); `/sitio/*`, `/api/publico/*` y las imágenes públicas sin sesión
+> responden 404/401, y el enlace **Web pública** desaparece de la cabecera del portal. No se borra nada:
+> el código y los datos (tiendas, artículos, portada, visitas) siguen ahí. Para volver a encenderla:
+> `WEB_PUBLICA=si` en `/etc/censo.env` y `sudo systemctl restart censo`. Lo que sigue describe la web
+> cuando está encendida.
 La raíz `ccinmaculadaconcepcion.com/` es la **web para compradores** (sin sesión); el padrón
 privado vive en **`/portal`** y se entra por **`/login`** (`/entrar` redirige).
 - **Portada** (`servidor/publico/sitio/index.html` + `sitio.js`): carrusel de fotos

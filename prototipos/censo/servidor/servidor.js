@@ -7,7 +7,8 @@
 //   DATOS=/var/censo PUERTO=3000 node servidor/servidor.js
 //
 // Rutas:
-//   GET  /, /ofertas, /tiendas, /consulta, /tienda/:id, /sitio/*, /api/publico/*   web pública (sin sesión)
+//   GET  /                                             → /login o /portal (el dominio es solo el portal del padrón)
+//   GET  /, /ofertas, /tiendas, /consulta, /tienda/:id, /sitio/*, /api/publico/*   web pública (sin sesión) · solo con WEB_PUBLICA=si
 //   GET  /api/publico/asociado?dni=12345678          datos generales de la ficha (tope por IP)
 //   GET  /api/publico/ficha?dni=12345678             la ficha como imagen SVG con datos confidenciales ocultos
 //   GET  /portal, /src/*, /estilos/*, /img/*          el padrón (con sesión) · GET /editar-sitio (sesión con edición)
@@ -45,6 +46,10 @@ const PUBLICO = path.join(AQUI, "publico");           // login.html, adaptador.j
 const SITIO = path.join(PUBLICO, "sitio");            // web pública del centro comercial + editor
 const DATOS = path.resolve(process.env.DATOS || path.join(AQUI, "datos"));
 const PUERTO = Number(process.env.PUERTO || 3000);
+// La web pública del centro comercial (portada, ofertas, tiendas, consulta por DNI y su editor) está
+// APAGADA: el dominio abre directo el portal del padrón. Se vuelve a encender con WEB_PUBLICA=si
+// en /etc/censo.env; sus datos (tiendas, artículos, portada) no se borran.
+const WEB_PUBLICA = /^(1|si|sí|true|on)$/i.test(String(process.env.WEB_PUBLICA || "").trim());
 const MAX_ARCHIVO = 20 * 1048576;
 const TRAS_PROXY = process.env.TRAS_PROXY !== "false"; // detrás de Caddy/nginx: cookies Secure
 
@@ -163,7 +168,13 @@ async function manejar(req, res) {
   // ---- Público: entrar ----
   if (ruta === "/login.html" || ruta === "/entrar") return redirigir(res, "/login" + (url.search || ""));
   if (ruta === "/login") { if (yo) return redirigir(res, "/portal"); return servirArchivo(res, PUBLICO, "/login.html"); }
-  // ---- Público: web del centro comercial (sin sesión) ----
+  // ---- Web pública apagada (lo normal): el dominio es solo el portal del padrón ----
+  // La portada, ofertas, tiendas, consulta por DNI y el editor llevan a entrar al portal; sus datos no se sirven.
+  if (!WEB_PUBLICA) {
+    if (ruta === "/" || ruta === "/ofertas" || ruta === "/tiendas" || ruta === "/consulta" || ruta.startsWith("/tienda/") || ruta === "/editar-sitio") return redirigir(res, yo ? "/portal" : "/login");
+    if (ruta.startsWith("/sitio/") || ruta.startsWith("/api/publico/")) return json(res, 404, { error: "No existe." });
+  }
+  // ---- Público: web del centro comercial (sin sesión; solo con WEB_PUBLICA=si) ----
   if (ruta === "/") return servirArchivo(res, SITIO, "/index.html", { cache: "no-cache", req });
   if (ruta === "/ofertas" || ruta === "/tiendas" || ruta === "/consulta") return servirArchivo(res, SITIO, ruta + ".html", { cache: "no-cache", req });
   // Consulta pública de asociados por DNI: solo datos generales de la ficha, con tope por IP (evita barrer DNIs).
@@ -194,7 +205,7 @@ async function manejar(req, res) {
   if (ruta.startsWith("/sitio/")) return servirArchivo(res, SITIO, ruta.slice(6), { cache: "public, max-age=0, must-revalidate", req }) || json(res, 404, { error: "No existe." });
   if (ruta === "/api/publico/sitio" && metodo === "GET") return json(res, 200, sitio.portada(), { "Cache-Control": "public, max-age=30" });
   if ((m = ruta.match(/^\/api\/publico\/tienda\/([A-Za-z0-9_.-]+)$/)) && metodo === "GET") { const t = sitio.tienda(m[1]); return t ? json(res, 200, t, { "Cache-Control": "public, max-age=30" }) : json(res, 404, { error: "Tienda no encontrada." }); }
-  if ((m = ruta.match(/^\/_blob\/([A-Za-z0-9]+)$/)) && !yo && sitio.esArchivoPublico(m[1])) return servirBlob(res, m[1], "public, max-age=86400");
+  if (WEB_PUBLICA && (m = ruta.match(/^\/_blob\/([A-Za-z0-9]+)$/)) && !yo && sitio.esArchivoPublico(m[1])) return servirBlob(res, m[1], "public, max-age=86400");
   if (ruta === "/adaptador.js") return servirArchivo(res, PUBLICO, ruta, { cache: "public, max-age=0, must-revalidate", req }) || json(res, 404, { error: "No existe." });
   if (ruta === "/api/instalacion" && metodo === "POST") {
     // Primera configuración: solo mientras no exista ningún usuario y con el código de instalación.
@@ -216,7 +227,7 @@ async function manejar(req, res) {
       return json(res, 200, { usuario: usuarios.publico(u) }, { "Set-Cookie": usuarios.emitirCookie(u, seguro(req)) });
     }
     if (metodo === "DELETE") return json(res, 200, { ok: true }, { "Set-Cookie": usuarios.cookieSalida() });
-    if (metodo === "GET") return json(res, yo ? 200 : 401, yo ? { usuario: usuarios.publico(yo), puedeEscribir: puedeEscribir(yo), puedeIncidencias: puedeIncidencias(yo), esAdmin: esAdmin(yo), esAdminGeneral: esAdminGeneral(yo), puedeWeb: puedeWeb(yo) } : { error: "No autenticado", instalar: usuarios.lista.length === 0 });
+    if (metodo === "GET") return json(res, yo ? 200 : 401, yo ? { usuario: usuarios.publico(yo), puedeEscribir: puedeEscribir(yo), puedeIncidencias: puedeIncidencias(yo), esAdmin: esAdmin(yo), esAdminGeneral: esAdminGeneral(yo), puedeWeb: WEB_PUBLICA && puedeWeb(yo) } : { error: "No autenticado", instalar: usuarios.lista.length === 0 });
   }
   // Estáticos públicos que la página de entrada necesita (logo, estilos).
   if (ruta.startsWith("/estilos/") || ruta.startsWith("/img/") || ruta === "/manifest.webmanifest") {
