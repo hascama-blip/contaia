@@ -10,10 +10,13 @@ import { extraerTextoPdf, parseDeclaracion } from "@/lib/declaracion";
 import { extraerFilasPdf, parseAnual } from "@/lib/declaracionAnual";
 import { clasificarDocumento, creditosDe621, estadoKallpa, leerPago, mesDe, periodoAnterior, MAX_DOCUMENTOS, type DocumentoKallpa } from "@/lib/kallpa";
 import { excelPdt621 } from "@/lib/kallpaExcel";
+import { correrPaso, plameGuardado } from "@/lib/kallpaAuto";
+import { zipPlame } from "@/lib/plameArchivos";
+import { limitar, MIN } from "@/lib/limite";
 import type { Cliente } from "@/lib/types";
 
 export const runtime = "nodejs";
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 const PERIODO = /^\d{4}(0[1-9]|1[0-2])$/;
 const MAX_PDF = 15 * 1024 * 1024;
@@ -43,6 +46,8 @@ export async function GET(req: NextRequest) {
 //   aplicarCreditos          → lleva a la proyección los créditos del PDT 621 del mes anterior
 //   pdt621                   → Agente 4: borrador del PDT 621 en Excel
 //   quitarDoc { docId }      → saca un documento de la bandeja (no borra la declaración ya cargada)
+//   ejecutar { que: "sire" | "rh" } → el agente lo hace AHORA con la Clave SOL guardada (sin escribirla)
+//   plame                    → .ps4 y .4ta con los recibos por honorarios que el agente extrajo
 export async function POST(req: NextRequest) {
   const _b = await bloqueoModulo("kallpa"); if (_b) return _b;
   const tipo = req.headers.get("content-type") ?? "";
@@ -156,6 +161,23 @@ export async function POST(req: NextRequest) {
       ...p.entradas, saldoFavorIgv: cr.saldoFavorIgv, percepciones: cr.percepciones, retenciones: cr.retenciones, saldoFavorRenta: cr.saldoFavorRenta, at: new Date().toISOString(),
     });
     return responder();
+  }
+  if (accion === "ejecutar") {
+    const que = body?.que === "rh" ? "rh" : "sire";
+    if (esClienteDemo(cliente)) return NextResponse.json({ error: "Empresa de simulación: los agentes no consultan SUNAT con datos ficticios." }, { status: 400 });
+    const _lim = limitar([{ clave: `kallpa-auto:${cliente.id}`, max: 6, ventanaMs: 60 * MIN }], "Demasiadas extracciones seguidas de esta empresa.");
+    if (_lim) return _lim;
+    const reg = await correrPaso(cliente, que, "manual", periodo, { forzar: true });
+    await logAccion({ area: "Kallpa Green Manager", accion: que === "sire" ? "Extrajo el SIRE con la clave guardada" : "Extrajo honorarios con la clave guardada", clienteId: cliente.id, clienteNombre: cliente.razonSocial, detalle: `Periodo ${periodo} · ${reg.ok ? "OK" : "falló"}` });
+    const act = await getClienteAutorizado(cliente.id);
+    return NextResponse.json({ ok: reg.ok, nota: reg.nota, estado: estado(act ?? cliente, periodo) }, { status: reg.ok ? 200 : 422 });
+  }
+  if (accion === "plame") {
+    const r = plameGuardado(cliente, periodo);
+    if (!r) return NextResponse.json({ error: `No hay recibos por honorarios válidos de ${mesDe(periodo)} extraídos por el agente.` }, { status: 400 });
+    return new NextResponse(zipPlame(r) as unknown as BodyInit, {
+      headers: { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="PLAME-4ta-${cliente.ruc}-${periodo}.zip"`, "Cache-Control": "no-store" },
+    });
   }
   if (accion === "quitarDoc") {
     const docId = String(body?.docId ?? "");

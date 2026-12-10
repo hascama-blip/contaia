@@ -62,6 +62,7 @@ export default function KallpaPanel({ clientes, inicialId, inicialPeriodo }: { c
   const [cargando, setCargando] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [hecho, setHecho] = useState<string | null>(null);
   const [saldo, setSaldo] = useState("");
   const [subida, setSubida] = useState<{ archivo: string; ok: boolean; mensaje: string }[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -79,7 +80,7 @@ export default function KallpaPanel({ clientes, inicialId, inicialPeriodo }: { c
     } catch (x) { setError(x instanceof Error ? x.message : "Error de red."); setE(null); }
     finally { setCargando(false); }
   }, [id, periodo]);
-  useEffect(() => { setSubida([]); void cargar(); }, [cargar]);
+  useEffect(() => { setSubida([]); setHecho(null); void cargar(); }, [cargar]);
   // Al volver de otro módulo (extraer el SIRE, cargar la planilla…) se actualiza solo.
   useEffect(() => {
     const alVolver = () => { if (document.visibilityState === "visible") void cargar(); };
@@ -88,13 +89,15 @@ export default function KallpaPanel({ clientes, inicialId, inicialPeriodo }: { c
   }, [cargar]);
 
   async function accion(nombre: string, extra: Record<string, unknown> = {}) {
-    setBusy(nombre); setError(null);
+    const ocupado = nombre === "ejecutar" ? `ejecutar-${extra.que}` : nombre;
+    setBusy(ocupado); setError(null); setHecho(null);
     try {
       const res = await fetch("/api/kallpa", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accion: nombre, cliente: id, periodo, ...extra }) });
-      if (nombre === "pdt621" && res.ok) { await bajar(res, "PDT621-borrador.xlsx"); return; }
+      if ((nombre === "pdt621" || nombre === "plame") && res.ok) { await bajar(res, nombre === "plame" ? "PLAME-4ta.zip" : "PDT621-borrador.xlsx"); return; }
       const j = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(j.error || "No se pudo completar.");
-      recibir(j.estado);
+      if (j.estado) recibir(j.estado);
+      if (!res.ok) throw new Error(j.error || j.nota || "No se pudo completar.");
+      if (j.nota) setHecho(j.nota);
     } catch (x) { setError(x instanceof Error ? x.message : "Error de red."); }
     finally { setBusy(""); }
   }
@@ -156,13 +159,25 @@ export default function KallpaPanel({ clientes, inicialId, inicialPeriodo }: { c
         {e && (
           <label className="mt-4 flex items-start gap-2 text-sm text-emerald-50">
             <input type="checkbox" className="mt-0.5 h-4 w-4" checked={e.activo} disabled={busy !== ""} onChange={(x) => accion("activar", { valor: x.target.checked })} />
-            <span>Gestionar <b>{e.empresa.razonSocial}</b> con los agentes: avisa por Telegram / correo la <b>proyección el día 25</b> y el <b>borrador del PDT 621 a fin de mes</b>.</span>
+            <span>
+              Gestionar <b>{e.empresa.razonSocial}</b> con los agentes, <b>de forma autónoma</b>: el <b>día 25</b> extraen el SIRE y envían la proyección; el <b>día 1</b> envían la
+              planilla lista para validar, el borrador del PDT 621 y los honorarios para el PLAME. Para eso usan la Clave SOL guardada (cifrada) al activar la vigilancia del buzón.
+            </span>
           </label>
+        )}
+        {e && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px]">
+            <span className="font-semibold text-emerald-100">Autonomía:</span>
+            <span className={`rounded-full px-2 py-0.5 font-semibold ${e.autonomia.claveSol ? "bg-white/20 text-white" : "bg-amber-300 text-amber-950"}`}>{e.autonomia.claveSol ? `✓ Clave SOL guardada${e.autonomia.venceClave ? ` (vence ${fecha(e.autonomia.venceClave)})` : ""}` : "✗ Sin Clave SOL guardada"}</span>
+            <span className={`rounded-full px-2 py-0.5 font-semibold ${e.autonomia.apiSire ? "bg-white/20 text-white" : "bg-amber-300 text-amber-950"}`}>{e.autonomia.apiSire ? "✓ API SIRE guardada" : "✗ Sin API SIRE"}</span>
+            {e.autonomia.falta.length > 0 && <span className="text-emerald-50">Para que trabajen solos falta: {e.autonomia.falta.join("; ")}. <Link href={`/clientes/${id}`} className="font-semibold underline">Ir a la ficha</Link></span>}
+          </div>
         )}
       </div>
 
       {!clientes.length && <div className="card p-6 text-sm text-slate-600">Primero registra una empresa en <Link href="/clientes/nuevo" className="text-brand-600 hover:underline">Clientes</Link>.</div>}
       {error && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{error}</div>}
+      {hecho && <div className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">✓ {hecho}</div>}
       {cargando && !e && <div className="card p-6 text-sm text-slate-500">Consultando a los agentes…</div>}
 
       {e && sel && (
@@ -186,7 +201,7 @@ export default function KallpaPanel({ clientes, inicialId, inicialPeriodo }: { c
           </Agente>
 
           {/* 2 · Planilla */}
-          <Agente n={2} nombre="Agente Planilla y honorarios" que="Calcula la planilla, el pago a la AFP y los archivos para AFPnet y PLAME" {...e.planilla}>
+          <Agente n={2} nombre="Agente Planilla y honorarios" que="El día 1 deja la planilla lista para validar, con el pago a la AFP y los archivos para AFPnet y PLAME" {...e.planilla}>
             {e.planilla.vence && e.planilla.afp > 0 && (
               <div className={`rounded-lg px-3 py-1.5 text-[12px] font-medium ${e.planilla.vence.estado === "en-plazo" ? "bg-emerald-50 text-emerald-800" : e.planilla.vence.estado === "urgente" ? "bg-amber-50 text-amber-900" : "bg-red-50 text-red-700"}`}>
                 AFPnet · devengue {nombrePeriodo(e.planilla.devengue)}: {fraseVence(e.planilla.vence)}
@@ -206,12 +221,20 @@ export default function KallpaPanel({ clientes, inicialId, inicialPeriodo }: { c
               <Link className={btnVerde} href={`/herramientas/planilla?cliente=${id}`}>{e.planilla.trabajadores ? "Abrir planilla (agregar trabajador, horas)" : "Registrar la planilla"}</Link>
               <button className={btn} disabled={busy !== "" || !e.planilla.trabajadores} onClick={() => planilla("excel")}>{busy === "excel" ? "Generando…" : "⬇ Planilla en Excel"}</button>
               <button className={btn} disabled={busy !== "" || !e.planilla.afp} onClick={() => planilla("afpnet")}>{busy === "afpnet" ? "Generando…" : "⬇ Archivo para AFPnet"}</button>
-              <Link className={btn} href="/herramientas/honorarios">Honorarios del mes → PLAME (.ps4 / .4ta)</Link>
+            </div>
+            <div className="mt-3 rounded-lg border border-slate-200 p-3">
+              <div className="text-[12px] font-semibold text-slate-700">Recibos por honorarios de {mesDe(periodo)} → PLAME</div>
+              <div className="text-[11px] text-slate-500">{e.rh ? `${e.rh.recibos} recibo(s) extraídos por el agente el ${fecha(e.rh.at)}.` : "Aún no extraídos. El agente los saca solo el día 1 del mes siguiente."}</div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button className={btnVerde} disabled={busy !== "" || !e.rh?.recibos} onClick={() => accion("plame")}>{busy === "plame" ? "Generando…" : "⬇ PLAME (.ps4 + .4ta)"}</button>
+                <button className={btn} disabled={busy !== "" || !e.autonomia.rh} title={e.autonomia.rh ? "Usa la Clave SOL guardada; tarda 1 a 3 minutos" : "Falta la Clave SOL guardada (vigilancia del buzón)"} onClick={() => accion("ejecutar", { que: "rh" })}>{busy === "ejecutar-rh" ? "Extrayendo de SUNAT…" : "Extraer ahora"}</button>
+                <Link className={btn} href="/herramientas/honorarios">Hacerlo a mano</Link>
+              </div>
             </div>
           </Agente>
 
           {/* 3 · Proyección */}
-          <Agente n={3} nombre="Agente Proyección tributaria" que={`Cada día 25 proyecta el IGV y la renta de ${mesDe(periodo)} y dice cómo pagar`} {...e.proyeccion}>
+          <Agente n={3} nombre="Agente Proyección tributaria" que={`Cada día 25 extrae el SIRE, proyecta el IGV y la renta de ${mesDe(periodo)} y dice cómo pagar`} {...e.proyeccion}>
             <div className="flex flex-wrap items-center gap-2 text-[12px]">
               <span className={chip(Boolean(e.proyeccion.fuentes.resumen))}>{e.proyeccion.fuentes.resumen ? "✓" : "✗"} SIRE del mes</span>
               <span className={chip(Boolean(e.proyeccion.fuentes.detalleVentas))}>{e.proyeccion.fuentes.detalleVentas ? "✓" : "✗"} Detalle ventas</span>
@@ -235,7 +258,9 @@ export default function KallpaPanel({ clientes, inicialId, inicialPeriodo }: { c
               )}
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
-              {!e.proyeccion.fuentes.resumen && <Link className={btnVerde} href={`/clientes/${id}`}>Extraer el SIRE del mes</Link>}
+              {e.autonomia.sire
+                ? <button className={btnVerde} disabled={busy !== ""} onClick={() => accion("ejecutar", { que: "sire" })}>{busy === "ejecutar-sire" ? "Extrayendo de SUNAT…" : e.proyeccion.fuentes.resumen ? "Actualizar el SIRE ahora" : "Extraer el SIRE ahora"}</button>
+                : !e.proyeccion.fuentes.resumen && <Link className={btnVerde} href={`/clientes/${id}`}>Extraer el SIRE del mes</Link>}
               {!e.proyeccion.fuentes.detalleVentas && <Link className={btn} href={`/herramientas/detalle-sire?cliente=${id}&tab=ventas&periodo=${periodo}`}>Detalle de ventas</Link>}
               {!e.proyeccion.fuentes.detalleCompras && <Link className={btn} href={`/herramientas/detalle-sire?cliente=${id}&tab=compras&periodo=${periodo}`}>Detalle de compras</Link>}
               <Link className={btn} href={`/herramientas/proyeccion?cliente=${id}&periodo=${periodo}`}>Proyección completa (informe PDF)</Link>
@@ -243,7 +268,7 @@ export default function KallpaPanel({ clientes, inicialId, inicialPeriodo }: { c
           </Agente>
 
           {/* 4 · PDT 621 */}
-          <Agente n={4} nombre="Agente PDT 621" que="A fin de mes entrega en Excel lo que va en el formulario y cuánto se pagará" {...e.pdt}>
+          <Agente n={4} nombre="Agente PDT 621" que="Al cerrar el mes (día 1) entrega en Excel lo que va en el formulario y cuánto se pagará" {...e.pdt}>
             {e.pdt.filas.length > 0 && (
               <div className="sin-barra max-h-56 overflow-auto rounded-lg border border-slate-200">
                 <table className="w-full text-[12px]">
@@ -264,6 +289,20 @@ export default function KallpaPanel({ clientes, inicialId, inicialPeriodo }: { c
             </div>
             <p className="mt-2 text-[11px] text-slate-400">Borrador para llenar el formulario: verifica cada casilla antes de presentar.</p>
           </Agente>
+
+          {e.auto.length > 0 && (
+            <section className="card p-4 xl:col-span-2">
+              <h3 className="text-sm font-semibold text-slate-800">Lo que hicieron solos los agentes · {mesDe(periodo)}</h3>
+              <ul className="mt-1 space-y-0.5 text-[12px]">
+                {e.auto.map((a) => (
+                  <li key={a.clave} className={a.reg.ok ? "text-slate-600" : "text-amber-800"}>
+                    <span className="text-slate-400">{fecha(a.reg.at)}</span> · {a.reg.ok ? "✓" : "⚠"} <b>{a.paso === "sire" ? "SIRE" : "Honorarios"}</b> ({a.fase === "proyeccion" ? "día 25" : a.fase === "cierre" ? "cierre de mes" : "a pedido"}): {a.reg.nota}
+                    {!a.reg.ok && !a.reg.definitivo && a.reg.intentos < 3 ? ` Reintentará la próxima noche (${a.reg.intentos}/3).` : ""}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {/* 5 · Documentos */}
           <div className="xl:col-span-2">

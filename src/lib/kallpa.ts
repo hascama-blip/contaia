@@ -38,10 +38,36 @@ export interface DocumentoKallpa {
   por?: string;
 }
 
+/** Paso que un agente hace solo contra SUNAT. */
+export type PasoAuto = "sire" | "rh";
+/** Momento del mes en que trabajan solos: día 25 (proyección), días 1–5 (planilla y cierre del mes anterior). */
+export type FaseAuto = "proyeccion" | "planilla" | "cierre";
+
+/** Resultado de un paso automático (`KallpaEmpresa.auto["sire|cierre|202611"]`). */
+export interface RegistroAuto {
+  at: string;
+  ok: boolean;
+  intentos: number;
+  /** Lo que hizo o por qué no pudo. */
+  nota: string;
+  /** No tiene sentido reintentar solo (faltan accesos o SUNAT los rechazó). */
+  definitivo?: boolean;
+}
+
+/** Recibo por honorarios guardado por el agente (lo necesario para armar el PLAME). */
+export interface ReciboGuardado {
+  fecha: string; td: string; nro: string; estado: string; nroDocEmisor: string; nombre: string; moneda: string;
+  rentaBruta: string; impRenta: string; pendiente: string; rentaBrutaSoles?: number | null;
+}
+
 /** Lo que guarda Kallpa por empresa (`Cliente.kallpa`). */
 export interface KallpaEmpresa {
-  /** Empresa gestionada por los agentes: recibe el aviso del día 25 y el de fin de mes. */
+  /** Empresa gestionada por los agentes: trabajan solos (día 25 y cierre de mes) y avisan. */
   activo?: boolean;
+  /** Corridas automáticas por paso, fase y periodo (se conservan las últimas 30). */
+  auto?: Record<string, RegistroAuto>;
+  /** Recibos por honorarios extraídos por el agente, por periodo AAAAMM (últimos 3). */
+  rh?: Record<string, { at: string; recibos: ReciboGuardado[] }>;
   /** Saldo de la cuenta de detracciones (Banco de la Nación) informado por periodo AAAAMM. */
   saldoBn?: Record<string, { monto: number; at: string }>;
   documentos?: DocumentoKallpa[];
@@ -55,6 +81,60 @@ const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "
 export const mesDe = (p: string) => (/^\d{6}$/.test(p) ? `${MESES[Number(p.slice(4)) - 1]} ${p.slice(0, 4)}` : p);
 export const periodoAnterior = (p: string) => { const y = Number(p.slice(0, 4)), m = Number(p.slice(4, 6)); return m === 1 ? `${y - 1}12` : `${y}${String(m - 1).padStart(2, "0")}`; };
 export const periodoDeHoy = (hoy: string) => hoy.slice(0, 7).replace("-", "");
+
+// ---- Autonomía: con qué accesos trabajan solos y cuándo --------------------------------
+// Los agentes NO piden la Clave SOL: usan la que la empresa ya guardó CIFRADA al activar la
+// vigilancia 24 h del buzón (vence a los 30 días) y, para el SIRE, el client_id / client_secret
+// guardados en la ficha. Solo en empresas marcadas "Gestionar con los agentes".
+
+export interface Autonomia {
+  /** Hay Clave SOL guardada y vigente (vigilancia del buzón activa). */
+  claveSol: boolean;
+  venceClave: string | null;
+  /** Hay credenciales de la API SIRE guardadas. */
+  apiSire: boolean;
+  /** Puede extraer solo: el SIRE / los recibos por honorarios. */
+  sire: boolean;
+  rh: boolean;
+  falta: string[];
+}
+
+export function autonomiaDe(c: Cliente, ahoraIso: string): Autonomia {
+  const v = c.vigilancia;
+  const claveSol = Boolean(v?.activo && v.claveEnc && v.solUser && (!v.venceAt || v.venceAt > ahoraIso));
+  const apiSire = Boolean(c.credSire?.clientId && c.credSire?.clientSecret);
+  const falta: string[] = [];
+  if (!claveSol) falta.push("activar la vigilancia del buzón (ahí se guarda la Clave SOL cifrada)");
+  if (!apiSire) falta.push("guardar las credenciales de la API SIRE (client_id y client_secret) extrayendo el SIRE una vez en la ficha");
+  return { claveSol, venceClave: v?.activo ? v.venceAt ?? null : null, apiSire, sire: claveSol && apiSire, rh: claveSol, falta };
+}
+
+export const MAX_INTENTOS_AUTO = 3;
+export const claveAuto = (paso: PasoAuto | "planilla", fase: FaseAuto | "manual", periodo: string) => `${paso}|${fase}|${periodo}`;
+
+/** Qué toca hoy: desde el 25, la proyección del mes; del 1 al 5, la planilla y el cierre del mes anterior. */
+export function fasesDeHoy(hoy: string): { fase: FaseAuto; periodo: string }[] {
+  const dia = Number(hoy.slice(8, 10)), actual = periodoDeHoy(hoy);
+  if (dia >= 25) return [{ fase: "proyeccion", periodo: actual }];
+  if (dia <= 5) return [{ fase: "planilla", periodo: periodoAnterior(actual) }, { fase: "cierre", periodo: periodoAnterior(actual) }];
+  return [];
+}
+export const PASOS_DE_FASE: Record<FaseAuto, PasoAuto[]> = { proyeccion: ["sire"], planilla: [], cierre: ["sire", "rh"] };
+
+/** Trabajadores cuyos datos cambian de un mes a otro (lo que hay que validar antes de pagar). */
+export function variablesDePlanilla(trabajadores: { apPaterno: string; nombres: string; dias?: number; he25?: number; he35?: number; otros?: number; inicioRl?: string; ceseRl?: string }[]): string[] {
+  const out: string[] = [];
+  for (const t of trabajadores) {
+    const v: string[] = [];
+    if ((t.dias ?? 30) < 30) v.push(`${t.dias} días`);
+    if ((t.he25 ?? 0) > 0 || (t.he35 ?? 0) > 0) v.push("horas extras");
+    if ((t.otros ?? 0) > 0) v.push("otros ingresos");
+    if (t.inicioRl === "S") v.push("inicio de relación laboral");
+    if (t.ceseRl === "S") v.push("cese");
+    if (v.length) out.push(`${t.apPaterno} ${t.nombres}`.trim() + ` (${v.join(", ")})`);
+  }
+  return out;
+}
 
 // ---- Agente 5 → 3: créditos que deja el PDT 621 del mes anterior -----------------
 // Casillas del Formulario 621 (IGV – Renta mensual):
@@ -223,6 +303,11 @@ export interface EstadoKallpa {
   empresa: { id: string; razonSocial: string; ruc: string };
   periodo: string;
   activo: boolean;
+  autonomia: Autonomia;
+  /** Últimas corridas automáticas de este periodo. */
+  auto: { clave: string; paso: string; fase: string; reg: RegistroAuto }[];
+  /** Recibos por honorarios que el agente ya extrajo de este periodo. */
+  rh: { recibos: number; at: string } | null;
   buzon: EstadoAgente & {
     vigilancia: { activa: boolean; ultimoChequeo: string | null; venceClave: string | null; ultimoError: string | null };
     consultadoAt: string | null;
@@ -339,18 +424,24 @@ export function estadoKallpa(c: Cliente, periodo: string, hoy: string, p: Proyec
     filas, total: r?.totalAPagar ?? null, cierre: p.cierre,
   };
 
-  return { empresa: { id: c.id, razonSocial: c.razonSocial, ruc: c.ruc }, periodo, activo: k.activo === true, buzon, planilla, proyeccion, pdt, documentos };
+  const auto = Object.entries(k.auto ?? {}).filter(([clave]) => clave.endsWith(`|${periodo}`))
+    .map(([clave, reg]) => ({ clave, paso: clave.split("|")[0], fase: clave.split("|")[1], reg })).sort((a, b) => b.reg.at.localeCompare(a.reg.at));
+  const rhG = k.rh?.[periodo];
+  return {
+    empresa: { id: c.id, razonSocial: c.razonSocial, ruc: c.ruc }, periodo, activo: k.activo === true,
+    autonomia: autonomiaDe(c, new Date().toISOString()), auto, rh: rhG ? { recibos: rhG.recibos.length, at: rhG.at } : null,
+    buzon, planilla, proyeccion, pdt, documentos,
+  };
 }
 
-/** Texto del aviso nocturno del día 25 (proyección) y de fin de mes (PDT 621). */
+/** Texto del aviso: proyección (desde el día 25) y cierre del mes (borrador del PDT 621). */
 export function textoAvisoKallpa(tipo: "proyeccion" | "pdt621", e: EstadoKallpa): { titulo: string; texto: string } {
   const mes = mesDe(e.periodo), n = e.empresa.razonSocial;
-  if (tipo === "proyeccion") {
-    const r = e.proyeccion.resultado;
-    if (!r) return { titulo: `${n}: falta el SIRE de ${mes} para proyectar`, texto: `Hoy toca la proyección tributaria de ${mes}. Extrae el SIRE de ventas y compras (necesita la Clave SOL) y vuelve a Kallpa Green Manager.` };
-    return { titulo: `${n} · proyección ${mes}: ${e.proyeccion.consejo.titulo}`, texto: e.proyeccion.detalle.slice(0, 5).join(" ") };
-  }
   const r = e.proyeccion.resultado;
-  if (!r) return { titulo: `${n}: no se pudo armar el borrador del PDT 621 de ${mes}`, texto: "Falta el SIRE del mes. Extráelo para tener el borrador en Excel." };
-  return { titulo: `${n} · PDT 621 de ${mes}: total a pagar ${S(r.totalAPagar)}`, texto: `${e.pdt.detalle.join(" ")} Descarga el borrador en Excel desde Kallpa Green Manager.` };
+  if (tipo === "proyeccion") {
+    if (!r) return { titulo: `${n}: falta el SIRE de ${mes} para proyectar`, texto: `Tocaba la proyección tributaria de ${mes} y no hay SIRE del mes guardado.` };
+    return { titulo: `${n} · proyección ${mes}: ${e.proyeccion.consejo.titulo}`, texto: `${e.proyeccion.detalle.slice(0, 5).join(" ")} Excel adjunto con el detalle por casilla.` };
+  }
+  if (!r) return { titulo: `${n}: no se pudo armar el borrador del PDT 621 de ${mes}`, texto: `No hay SIRE de ${mes} guardado.` };
+  return { titulo: `${n} · PDT 621 de ${mes}: total a pagar ${S(r.totalAPagar)}`, texto: `${e.pdt.detalle.join(" ")} Borrador en Excel adjunto, listo para validar.` };
 }
