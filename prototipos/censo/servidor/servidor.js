@@ -227,7 +227,7 @@ async function manejar(req, res) {
       return json(res, 200, { usuario: usuarios.publico(u) }, { "Set-Cookie": usuarios.emitirCookie(u, seguro(req)) });
     }
     if (metodo === "DELETE") return json(res, 200, { ok: true }, { "Set-Cookie": usuarios.cookieSalida() });
-    if (metodo === "GET") return json(res, yo ? 200 : 401, yo ? { usuario: usuarios.publico(yo), puedeEscribir: puedeEscribir(yo), puedeIncidencias: puedeIncidencias(yo), esAdmin: esAdmin(yo), esAdminGeneral: esAdminGeneral(yo), puedeWeb: WEB_PUBLICA && puedeWeb(yo) } : { error: "No autenticado", instalar: usuarios.lista.length === 0 });
+    if (metodo === "GET") return json(res, yo ? 200 : 401, yo ? { usuario: usuarios.publico(yo), puedeEscribir: puedeEscribir(yo), puedeIncidencias: puedeIncidencias(yo), esAdmin: esAdmin(yo), esAdminGeneral: esAdminGeneral(yo), puedeWeb: WEB_PUBLICA && puedeWeb(yo), webPublica: WEB_PUBLICA } : { error: "No autenticado", instalar: usuarios.lista.length === 0 });
   }
   // Estáticos públicos que la página de entrada necesita (logo, estilos).
   if (ruta.startsWith("/estilos/") || ruta.startsWith("/img/") || ruta === "/manifest.webmanifest") {
@@ -253,6 +253,7 @@ async function manejar(req, res) {
     if (!escribe && !(col === "incidencias" && metodo !== "DELETE" && puedeIncidencias(yo))) return soloLectura();
     const PUBLICAS = ["tiendas", "articulos", "sitio"];
     // La web pública (tiendas, artículos, portada) la editan edición y admin; la administración general no.
+    if (PUBLICAS.includes(col) && !WEB_PUBLICA) return json(res, 403, { error: "La web pública está apagada: no se puede modificar.", code: "invalid_argument" });
     if (PUBLICAS.includes(col) && !puedeWeb(yo)) return json(res, 403, { error: "Tu usuario no edita la web pública.", code: "invalid_argument" });
     const ctxPublico = { id, tamanoArchivo: (a) => metaArchivos.get(a)?.tamano, ofertasDeTienda: (tiendaId, excluir) => almacen.listar("articulos").filter((x) => x.id !== excluir && x.data?.tiendaId === tiendaId && x.data.visible !== false).length };
     if (metodo === "PUT") {

@@ -33,7 +33,7 @@
       <div class="campo" style="flex:0 0 150px"><label class="label">Rol</label><select class="input" name="rol"><option value="edicion">Edición</option><option value="lectura">Solo lectura</option><option value="seguridad">Seguridad (solo incidencias)</option><option value="admingen">Administración general</option><option value="admin" data-solo-admin>Administración (programador)</option></select></div>
       <button class="btn btn-primary" type="submit">Crear usuario</button>
     </form>
-    <p class="ayuda" style="margin:0">Edición: registra y modifica (fichas, documentos, pagos, incidencias y la web pública). Solo lectura: consulta sin cambiar nada. Seguridad: consulta y solo puede registrar y actualizar incidencias (entra directo a Incidencias). Administración general: todo lo de edición, los usuarios de la directiva y la descarga de todas las fichas; no ve dominio, RENIEC, verificación automática, expedientes, respaldo ni la web pública, y no toca cuentas de administrador. Administración (programador): todo, incluida esta página completa.</p>
+    <p class="ayuda" style="margin:0">Edición: registra y modifica (fichas, documentos, pagos e incidencias<span class="solo-web" hidden>, y la web pública</span>). Solo lectura: consulta sin cambiar nada. Seguridad: consulta y solo puede registrar y actualizar incidencias (entra directo a Incidencias). Administración general: todo lo de edición, los usuarios de la directiva y la descarga de todas las fichas; no ve dominio, RENIEC, verificación automática, expedientes ni respaldo<span class="solo-web" hidden>, ni edita la web pública</span>, y no toca cuentas de administrador. Administración (programador): todo, incluida esta página completa.</p>
   </div></section>
 
   <section class="card" data-solo-admin><div class="card-cuerpo">
@@ -192,6 +192,7 @@
   (async () => {
     let s = null; try { s = await pedir("GET", "/api/sesion"); } catch { return; }
     soyAdmin = Boolean(s.esAdmin);
+    if (s.webPublica) document.querySelectorAll(".solo-web").forEach((x) => { x.hidden = false; }); // la web pública solo se menciona si está encendida
     if (!soyAdmin) {
       document.querySelectorAll("[data-solo-admin]").forEach((el) => { el.hidden = true; if (el.tagName === "OPTION") el.remove(); });
       $("#intro").textContent = "Administración general: usuarios de la directiva (crear, cambiar clave y borrar; las cuentas de administrador solo las maneja el administrador principal). Dominio, RENIEC, verificación automática, expedientes y respaldo quedan reservados al administrador principal.";

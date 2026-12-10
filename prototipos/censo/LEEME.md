@@ -217,7 +217,8 @@ claude.ai (base de datos, archivos, usuario, avisos en vivo) para correr el port
 > **Apagada desde diciembre de 2026** (pedido de la directiva): el dominio es solo el portal del padrón.
 > Con la web apagada, `/`, `/ofertas`, `/tiendas`, `/consulta`, `/tienda/:id` y `/editar-sitio` redirigen a
 > `/login` (o a `/portal` si ya hay sesión); `/sitio/*`, `/api/publico/*` y las imágenes públicas sin sesión
-> responden 404/401, y el enlace **Web pública** desaparece de la cabecera del portal. No se borra nada:
+> responden 404/401, el enlace **Web pública** desaparece de la cabecera del portal, Administración deja de
+> mencionarla y la API rechaza (403) cualquier cambio en `tiendas`, `articulos` y `sitio`. No se borra nada:
 > el código y los datos (tiendas, artículos, portada, visitas) siguen ahí. Para volver a encenderla:
 > `WEB_PUBLICA=si` en `/etc/censo.env` y `sudo systemctl restart censo`. Lo que sigue describe la web
 > cuando está encendida.
