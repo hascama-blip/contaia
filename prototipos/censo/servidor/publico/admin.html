@@ -15,7 +15,7 @@
   h1 { font-size: var(--t-xl); margin: 0 0 4px; } h2 { font-size: var(--t-lg); margin: 0; }
   .fila { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; } .fila .campo { flex: 1 1 160px; margin: 0; }
   table { width: 100%; border-collapse: collapse; } td, th { padding: 8px 6px; border-bottom: 1px solid var(--borde); text-align: left; font-size: var(--t-sm); }
-  .ok { color: var(--exito, green); } .mal { color: var(--peligro, #b00020); }
+  .ok { color: var(--verde-400, #5fd45f); font-weight: 600; } .mal { color: var(--peligro, #b00020); } /* .ok en verde claro: se lee sobre la tarjeta oscura */
   code { background: var(--fondo-2, #f3f3f3); padding: 1px 5px; border-radius: 4px; }
 </style>
 </head>
@@ -86,7 +86,7 @@
 
   <section class="card" data-solo-admin><div class="card-cuerpo">
     <h2>Actualizar con fichas del libro</h2>
-    <p class="ayuda" style="margin:0">Carga el archivo de fichas transcritas del Libro de Padrón (JSON con la foto de cada ficha). Primero muestra la revisión sin guardar: quién ya está, qué datos cambian, qué fichas se crean y qué stands pasan a un nuevo propietario. Al aplicar, cada traspaso queda en el historial del stand (el dueño anterior no se borra) y la foto de la ficha queda en los documentos de la persona.</p>
+    <p class="ayuda" style="margin:0">Carga el archivo de fichas transcritas del Libro de Padrón o de expedientes de traspaso (JSON con la foto de cada ficha o el PDF del expediente). Primero muestra la revisión sin guardar: quién ya está, qué datos cambian, qué fichas se crean y qué stands pasan a un nuevo propietario. Al aplicar, cada traspaso queda en el historial del stand (el dueño anterior no se borra) y la foto o el PDF queda en los documentos de la persona.</p>
     <div class="fila"><a class="btn btn-primary" href="/portal#actualizar">Abrir «Actualizar con fichas del libro»</a></div>
   </div></section>
 
