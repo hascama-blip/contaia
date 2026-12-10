@@ -2288,6 +2288,12 @@ export async function setPlanilla(clienteId: string, planilla: NonNullable<Clien
 });
 }
 
+/** Empresas (de cualquier estudio) gestionadas por los agentes de Kallpa Green Manager; sin las de simulación. */
+export async function listClientesKallpa(): Promise<Cliente[]> {
+  const store = await readStore();
+  return store.clientes.filter((c) => !c.demo && c.kallpa?.activo === true);
+}
+
 /** Cambia lo que Kallpa Green Manager guarda de la empresa (activo, saldo BN, documentos). */
 export async function patchKallpa(clienteId: string, cambio: (k: NonNullable<Cliente["kallpa"]>) => void): Promise<Cliente | null> {
   return conBloqueoStore(async () => {

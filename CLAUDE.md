@@ -402,11 +402,27 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
      SIRE y créditos para la proyección); DJ anual 710 → `addDeclaracionAnual`; constancia de pago / NPS → `leerPago` (NPS, tributo,
      periodo, importe); el resto queda registrado. Bandeja en `Cliente.kallpa.documentos` (máx. 200; no se guarda el PDF). PDF de
      otro RUC: solo supremo y empresas demo (igual que en Declaraciones).
-  **Avisos** (pedido del dueño; bloque 2c de `nocturna.ts`, solo empresas con "Gestionar con los agentes" = `kallpa.activo`, sin
-  demos, pausable con `alertas.cronograma`): desde el día 25, una vez al mes, la proyección del mes (o "falta el SIRE"); el último
-  día del mes, el total del borrador del PDT 621. ⚠️ La extracción del SIRE **no es automática**: necesita la Clave SOL, que no se
-  guarda; el agente avisa y el usuario la extrae con un clic. Hacerla automática = decisión del dueño (usar la clave cifrada de la
-  vigilancia del buzón). ⚠️ Casillas y lectura de NPS por calibrar con una constancia real (probado con PDF armados).
+  **Agentes AUTÓNOMOS** (pedido del dueño: "que lo saque solo, todo sea autónomo"; `src/lib/kallpaAuto.ts`, llamado desde el
+  bloque 2c de `nocturna.ts` con `ejecutarAgentesKallpa(hoy)`; solo empresas con "Gestionar con los agentes" = `kallpa.activo`,
+  de cualquier estudio —también las del supremo—, sin demos). **No piden la Clave SOL**: usan la que la empresa guardó CIFRADA
+  al activar la vigilancia del buzón (`vigilancia.claveEnc` + SU `vigilancia.solUser`, vence a los 30 días) y, para el SIRE,
+  `credSire.clientId/clientSecret` (`autonomiaDe`; la pantalla muestra qué falta). Fases (`fasesDeHoy`):
+  · **desde el día 25 → proyección** del mes en curso: extrae el resumen SIRE (`consultarResumenSire`, real), aplica solos los
+    créditos del PDT 621 anterior si nadie guardó a mano los datos del periodo, y avisa cuánto sale a pagar y cómo (Excel adjunto).
+  · **del 1 al 5 → planilla** del mes que cerró (pedido del dueño: "día 1 o 2, avisar por correo que ya está lista para validar"):
+    la calcula con los trabajadores guardados y envía ZIP con la planilla en Excel + archivo de AFPnet; el texto lista lo que hay
+    que validar porque viene del mes anterior (`variablesDePlanilla`: días, horas extras, otros ingresos, inicio/cese). No usa SUNAT.
+  · **del 1 al 5 → cierre** del mes que cerró: vuelve a extraer el SIRE (mes completo), arma el borrador del PDT 621 y extrae los
+    recibos por honorarios (`extraerHonorarios`, navegador) → `.ps4` y `.4ta`; todo en un ZIP. Los recibos quedan en
+    `kallpa.rh[AAAAMM]` (últimos 3 periodos) y se bajan desde la pantalla (`accion: "plame"`).
+  Cada paso contra SUNAT (`correrPaso`, registro en `kallpa.auto["paso|fase|periodo"]`): una vez por noche, máx. 3 noches
+  (`MAX_INTENTOS_AUTO`); un rechazo de accesos o la falta de accesos es definitivo (no insiste con una clave mala) y se avisa con
+  el motivo; lo ya hecho no se repite; un aviso por empresa, fase y periodo (`kallpa|fase|id|periodo`). El aviso sale por los
+  canales del estudio (`enviarAlerta`: Telegram y/o correo). No consume cupos del plan. Botones "Extraer el SIRE ahora" /
+  "Extraer ahora" (honorarios) = lo mismo a pedido (`accion: "ejecutar"`, 6 por hora por empresa). Se cambió el momento del PDT 621:
+  ya no es el último día del mes sino el día 1 (con el mes completo). ⚠️ La vigilancia del buzón exige plan Premium/Empresas y
+  renovar la clave cada 30 días: sin eso los agentes avisan lo que falta y no extraen. ⚠️ Probado con SUNAT y correo SIMULADOS
+  (21 comprobaciones); falta la primera corrida real. ⚠️ Casillas del 621 y lectura de NPS por calibrar con constancias reales.
 - **Subidas de más de 10 MB**: Next 15.5 corta en 10 MB todo pedido que pasa por el middleware (el formulario llega
   vacío). `next.config.js` → `experimental.middlewareClientMaxBodySize: "100mb"`. No quitarlo.
 - `src/lib/diagnostico.ts` — motor de hallazgos/score (incluye consistencia declaración vs SIRE).
