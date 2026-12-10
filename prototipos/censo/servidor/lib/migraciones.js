@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { PLANO } from "../../src/plano.js";
 import { inquilinoDeNota, indiceNombres, fichaPorNombre } from "../../src/lib/padron.js";
+import { tramoDeSalida } from "../../src/lib/propietarios.js";
 
 /**
  * Regla: toda ficha cuyos datos ya se confirmaron con RENIEC queda con estado
@@ -134,6 +135,49 @@ export function inquilinosDeLaAsociacion(almacen) {
   return r;
 }
 
+/**
+ * Deja un stand como «de la asociación, libre» (sin ocupante), igual que el 1097: pedido de la
+ * directiva para el 1109 (diciembre de 2026). Si figuraba a nombre de un
+ * asociado, ese dueño NO se borra: pasa al historial del stand y su ficha queda por revisar con
+ * la anotación. No toca al inquilino si el stand ya tenía uno. Solo números de stand: sin nombres.
+ * @returns {{ codigo:string, accion:"creado"|"marcado"|"ya_estaba"|"con_dueno", nota:string }}
+ */
+export function standDeAsociacionLibre(almacen, codigo, { motivoTexto = "", referencia = "1097" } = {}) {
+  const ahora = new Date().toISOString(), hoy = ahora.slice(0, 10), hoyTxt = hoy.split("-").reverse().join("/");
+  // La misma anotación del stand de referencia, si es de «libre»; si no, la del libro.
+  const notaRef = String(almacen.obtener("stands", referencia)?.data?.asociacionNota || "").trim();
+  const nota = notaRef && !inquilinoDeNota(notaRef) ? notaRef : "APCCIC-LIBRE";
+  const marca = { deAsociacion: true, asociacionNota: nota, asociacionDesde: hoy, actualizadoAt: ahora };
+  const s = almacen.obtener("stands", codigo)?.data;
+  if (!s) {
+    almacen.establecer("stands", codigo, {
+      codigo, galeria: GALERIA_DE.get(codigo) || "", area: null, giro: "", propietarioId: null, propietarioDesde: null,
+      inquilino: null, estado: "propietario", historial: [], creadoAt: ahora, ...marca,
+    });
+    return { codigo, accion: "creado", nota };
+  }
+  if (s.deAsociacion && !s.propietarioId) {
+    if (String(s.asociacionNota || "").trim()) return { codigo, accion: "ya_estaba", nota: s.asociacionNota };
+    almacen.actualizar("stands", codigo, { asociacionNota: nota, actualizadoAt: ahora });
+    return { codigo, accion: "marcado", nota };
+  }
+  if (!s.propietarioId) {
+    almacen.actualizar("stands", codigo, marca);
+    return { codigo, accion: "marcado", nota };
+  }
+  const dueno = almacen.obtener("asociados", s.propietarioId)?.data || null;
+  const tramo = tramoDeSalida({ ...s, codigo }, dueno ? { ...dueno, id: s.propietarioId } : null, {
+    hasta: hoy, motivo: "Stand de la asociación", documento: "",
+    observacion: `Queda como stand de la asociación, libre${motivoTexto ? ` (${motivoTexto})` : ""}.`, por: null, ahora,
+  });
+  almacen.actualizar("stands", codigo, { ...marca, propietarioId: null, propietarioDesde: null, historial: [...(s.historial || []), tramo] });
+  if (dueno) {
+    const linea = `El stand ${codigo} quedó como stand de la asociación, libre, el ${hoyTxt}${motivoTexto ? ` (${motivoTexto})` : ""}; su paso por el stand quedó en el historial. Revisar.`;
+    almacen.actualizar("asociados", s.propietarioId, { revisar: true, observaciones: [dueno.observaciones, linea].filter(Boolean).join("\n"), actualizadoAt: ahora });
+  }
+  return { codigo, accion: "con_dueno", nota };
+}
+
 /** Corre `fn` solo si esa regla aún no se aplicó en estos datos; anota el resultado. Devuelve null si ya estaba. */
 function unaVez(almacen, id, fn) {
   const ruta = path.join(almacen.dir, "migraciones.json");
@@ -157,5 +201,7 @@ export function aplicarMigraciones(almacen) {
   if (r.standsAsociacion) console.log(`Migración: stands de la asociación · ${r.standsAsociacion.marcados} marcados (${r.standsAsociacion.creados} creados)${r.standsAsociacion.conDueno.length ? ` · con dueño, sin tocar: ${r.standsAsociacion.conDueno.join(", ")}` : ""}.`);
   r.inquilinosAsociacion = unaVez(almacen, "2026-11-inquilinos-asociacion", () => inquilinosDeLaAsociacion(almacen));
   if (r.inquilinosAsociacion) console.log(`Migración: inquilinos de los stands de la asociación · ${r.inquilinosAsociacion.inquilinos} registrados (${r.inquilinosAsociacion.conFicha} con ficha) · ${r.inquilinosAsociacion.libres} sin nombre o libres.`);
+  r.stand1109 = unaVez(almacen, "2026-12-stand-1109-asociacion-libre", () => standDeAsociacionLibre(almacen, "1109", { motivoTexto: "indicación de la directiva" }));
+  if (r.stand1109) console.log(`Migración: stand 1109 como stand de la asociación, libre · ${r.stand1109.accion}${r.stand1109.accion === "con_dueno" ? " (el dueño anterior quedó en el historial)" : ""}.`);
   return r;
 }

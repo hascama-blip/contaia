@@ -1,17 +1,25 @@
 // Actualizar el padrón con fichas del libro (archivo JSON con la transcripción y la foto de
-// cada ficha). Primero muestra la revisión sin guardar; con «Aplicar» guarda todo: datos,
-// fichas nuevas, traspasos (el anterior queda en el historial) y la foto como documento.
+// cada ficha) o con expedientes de traspaso (el PDF de la solicitud). Primero muestra la
+// revisión sin guardar; con «Aplicar» guarda todo: datos, fichas nuevas, traspasos (el anterior
+// queda en el historial) y la foto o el PDF como documento.
 // Solo el administrador principal (como Respaldo e importación).
 import { html, useState } from "../components/html.js";
 import { CabPagina, Badge, Barra } from "../components/ui.js";
 import { useApp } from "../components/contexto.js";
-import { leerArchivoFichas, procesarFichas, copiarEstado, opsSimuladas, resumir } from "../lib/actualizarFichas.js";
-import { aplicarFichas } from "../api/actualizarFichas.js";
+import { leerArchivoFichas, procesarFichas, copiarEstado, opsSimuladas, resumir, esPdf, nombreDocumento } from "../lib/actualizarFichas.js";
+import { aplicarFichas, archivoDesdeDataURL } from "../api/actualizarFichas.js";
 import { MOTIVOS_TRASPASO } from "../config.js";
 import { hoy, ahoraISO, fecha } from "../lib/formato.js";
 
 const TONO_STAND = { traspaso: "info", asignado: "ok", creado: "ok", suyo: "neutro", vendido: "neutro", conflicto: "alerta" };
 const TEXTO_STAND = { traspaso: "Traspaso", asignado: "Se asigna", creado: "Stand nuevo", suyo: "Ya es suyo", vendido: "Ya lo vendió", conflicto: "Revisar" };
+
+/** Abre el PDF del expediente en otra pestaña (el archivo lo trae dentro, aún no está en el servidor). */
+function abrirPdf(adjunto) {
+  const url = URL.createObjectURL(archivoDesdeDataURL(adjunto.dataURL, nombreDocumento(adjunto)));
+  window.open(url, "_blank");
+  setTimeout(() => URL.revokeObjectURL(url), 5 * 60 * 1000);
+}
 
 export function ActualizarFichas() {
   const { datos, usuario, avisar } = useApp();
@@ -50,7 +58,7 @@ export function ActualizarFichas() {
 
   async function aplicar() {
     const r = resumir(informe.filas);
-    if (!confirm(`Se guardarán los cambios: ${r.existentes} fichas actualizadas, ${r.nuevas} fichas nuevas, ${r.traspasos} traspasos (el dueño anterior queda en el historial) y la foto de cada ficha como documento. ¿Continuar?`)) return;
+    if (!confirm(`Se guardarán los cambios: ${r.existentes} fichas actualizadas, ${r.nuevas} fichas nuevas, ${r.traspasos} traspasos (el dueño anterior queda en el historial) y la foto o el PDF de cada ficha como documento. ¿Continuar?`)) return;
     setAvance({ hechos: 0, total: lote.fichas.length, actual: "" });
     try {
       const filas = await aplicarFichas(lote, datos, { por: usuario.id, motivo, onAvance: (hechos, total, actual) => setAvance({ hechos, total, actual }) });
@@ -78,7 +86,8 @@ export function ActualizarFichas() {
           estaban (las diferencias se muestran para revisar). Si no está, se crea su ficha <b>por revisar</b>. Si un stand de la
           ficha figuraba a nombre de otra persona y la ficha es de alguien nuevo en el libro, se registra el <b>traspaso</b>: el
           dueño anterior queda en el historial del stand, igual que con «Registrar venta o traspaso». La foto de cada ficha
-          queda en los documentos de la persona.
+          (o el PDF del expediente) queda en los documentos de la persona. Si el archivo trae la fecha y el motivo de un
+          traspaso, se usan esos; el motivo de abajo vale para los demás.
         </p>
         <div className="fila-acciones" style=${{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "end" }}>
           <label className="btn btn-ghost" style=${{ cursor: "pointer" }}>
@@ -95,7 +104,7 @@ export function ActualizarFichas() {
           ${lote && !aplicado && html`<button className="btn btn-ghost" disabled=${!!avance} onClick=${() => revisar()}>Volver a revisar</button>`}
           ${lote && informe && !aplicado && html`<button className="btn btn-primary" disabled=${!!avance} onClick=${aplicar}>Aplicar actualización</button>`}
         </div>
-        ${lote && html`<p className="ayuda" style=${{ margin: 0 }}>Archivo: <b>${lote.archivo}</b> · ${lote.fichas.length} fichas${lote.fechaDocumento ? ` · fotos del ${fecha(lote.fechaDocumento)}` : ""}${lote.omitidas.length ? ` · ${lote.omitidas.length} fotos no se toman (copias repetidas o anuladas)` : ""}.</p>`}
+        ${lote && html`<p className="ayuda" style=${{ margin: 0 }}>Archivo: <b>${lote.archivo}</b> · ${lote.fichas.length} fichas${lote.fechaDocumento ? ` · documentos del ${fecha(lote.fechaDocumento)}` : ""}${lote.omitidas.length ? ` · ${lote.omitidas.length} fotos no se toman (copias repetidas o anuladas)` : ""}.</p>`}
         ${error && html`<div className="aviso aviso-peligro"><span>${error}</span></div>`}
         ${avance && html`<div><div className="tabla-pie" style=${{ padding: "6px 0", border: 0 }}><span>Guardando ${avance.hechos} de ${avance.total} · ${avance.actual}</span></div><${Barra} pct=${Math.round((avance.hechos / Math.max(1, avance.total)) * 100)} tono="ok" /></div>`}
       </div>
@@ -104,7 +113,7 @@ export function ActualizarFichas() {
         <div className=${`aviso ${aplicado ? (r.errores ? "aviso-alerta" : "aviso-ok") : "aviso-info"}`} style=${{ marginTop: 16 }}>
           <span><b>${aplicado ? "Actualización guardada." : "Revisión (todavía no se guardó nada)."}</b>
             ${" "}${r.existentes} ya estaban en el padrón · ${r.nuevas} fichas nuevas (por revisar) · ${r.traspasos} traspasos · ${r.asignados} stands asignados
-            ${r.conflictos ? ` · ${r.conflictos} stands para revisar a mano` : ""} · ${r.documentos} fotos de ficha ${aplicado ? "adjuntadas" : "por adjuntar"}${r.errores ? ` · ${r.errores} con error` : ""}.</span>
+            ${r.conflictos ? ` · ${r.conflictos} stands para revisar a mano` : ""} · ${r.documentos} documentos (foto o PDF) ${aplicado ? "adjuntados" : "por adjuntar"}${r.errores ? ` · ${r.errores} con error` : ""}.</span>
         </div>
         <div className="card" style=${{ marginTop: 12 }}>
           <div className="tabla-caja">
@@ -113,7 +122,10 @@ export function ActualizarFichas() {
               <tbody>
                 ${informe.filas.map((f) => html`
                   <tr key=${f.ficha.id} style=${{ verticalAlign: "top" }}>
-                    <td>${f.ficha.fotos.map((x) => html`<button key=${x.nombre} type="button" className="btn-foto" title="Ver la foto" onClick=${() => setVerFoto(x)}
+                    <td>${f.ficha.fotos.map((x) => esPdf(x)
+                      ? html`<button key=${x.nombre} type="button" className="btn btn-ghost btn-pdf" title=${`Abrir: ${nombreDocumento(x)}`} onClick=${() => abrirPdf(x)}
+                          style=${{ display: "block", marginBottom: 4, padding: "4px 8px", fontSize: 12 }}>PDF</button>`
+                      : html`<button key=${x.nombre} type="button" className="btn-foto" title="Ver la foto" onClick=${() => setVerFoto(x)}
                         style=${{ border: 0, padding: 0, background: "none", cursor: "zoom-in", display: "block", marginBottom: 4 }}>
                         <img src=${x.dataURL} alt=${`Ficha ${x.nombre}`} width="56" style=${{ borderRadius: 4, border: "1px solid var(--borde)" }} /></button>`)}</td>
                     <td>

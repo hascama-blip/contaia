@@ -35,6 +35,8 @@ export function inquilinoDeNota(nota) {
   const nombre = sinPrefijo(nota);
   return !nombre || SIN_INQUILINO.test(nombre) ? null : `${PREFIJO_ASOCIACION}${nombre}`;
 }
+/** ¿El libro anota el stand de la Asociación como libre ("APCCIC-LIBRE") y nadie lo ocupa? */
+export const asociacionLibre = (stand) => SIN_INQUILINO.test(sinPrefijo(stand?.asociacionNota)) && !String(stand?.inquilino?.nombre || "").trim();
 /** ¿Es la misma persona? No importan el prefijo APCCIC-, las tildes ni el orden de nombres y apellidos. */
 export const mismoNombre = (a, b) => Boolean(sinPrefijo(a)) && claveNombre(sinPrefijo(a)) === claveNombre(sinPrefijo(b));
 /** La ficha de una persona por su nombre (con o sin prefijo APCCIC-); null si no hay o hay dos iguales. */
@@ -56,10 +58,11 @@ export function indiceNombres(asociados) {
 }
 /**
  * La ficha vinculada a un stand de la Asociación: la persona que el libro nombra tras "APCCIC-"
- * (si tiene ficha) o, si no, la última ficha que tuvo el stand (su historial). null si no hay.
+ * (si tiene ficha) o, si no, la última ficha que tuvo el stand (su historial). null si no hay
+ * o si el libro lo anota como libre: un stand libre no figura a nombre de nadie.
  */
 export function fichaDeAsociacion(stand, porId, indice) {
-  if (!esDeAsociacion(stand)) return null;
+  if (!esDeAsociacion(stand) || asociacionLibre(stand)) return null;
   const nombre = sinPrefijo(stand.asociacionNota || stand.inquilino?.nombre);
   const porNombre = nombre && indice ? indice.get(claveNombre(nombre)) : null;
   if (porNombre) return porNombre;

@@ -179,6 +179,18 @@ claude.ai (base de datos, archivos, usuario, avisos en vivo) para correr el port
   regla del padrón); si no, queda "Revisar". Las fichas antiguas (con N°) se procesan antes que las nuevas. Personas nuevas →
   ficha `revisar: true`. La foto queda como documento "Ficha del libro de padrón (foto NN)". Cargar dos veces no duplica.
   El JSON lleva datos personales: **nunca** se sube al repositorio.
+  El mismo archivo sirve para los **expedientes de traspaso** que envía la directiva (solicitud de inscripción, contrato,
+  testamento…). Cada ficha puede traer, además: `traspaso: { fecha, motivo, documento, observacion }` (los datos de SU
+  traspaso: van tal cual al tramo del historial; sin `fecha` se usa la de ingreso y, si tampoco hay, la del día en que se
+  carga; con este bloque el stand cambia de dueño aunque la persona ya tuviera N°), `nota` (la observación con que se crea
+  la ficha, en vez de la de «foto del libro») y, en `fotos`, un **PDF** (`data:application/pdf;base64,…`) con `titulo`,
+  que es el nombre con que queda el documento. Criterio usado: la fecha del traspaso es la de **inscripción en el libro
+  padrón** (hasta ese día la asociación reconoce como socio al anterior); las fechas del contrato van en `documento`.
+- **Stand de la asociación, libre**: `asociacionNota` "APCCIC-LIBRE" (o "LIBRE") y sin inquilino (`asociacionLibre` en
+  `src/lib/padron.js`): no figura a nombre de nadie, aunque en su historial haya un dueño anterior. Así están el 1097 y,
+  por pedido de la directiva (diciembre de 2026), el 1109 (regla de arranque de una sola vez
+  `2026-12-stand-1109-asociacion-libre`, `standDeAsociacionLibre` en `servidor/lib/migraciones.js`: si tenía dueño, pasa
+  al historial y su ficha queda por revisar).
 - **Expedientes de socios nuevos (ZIP)**: Administración → "Expedientes de socios nuevos (ZIP)" →
   `POST /api/importar-expedientes` (admin; `servidor/lib/expedientes.js`, lector ZIP propio sin
   dependencias: directorio central + `inflateRaw`). El ZIP trae **una carpeta por persona**

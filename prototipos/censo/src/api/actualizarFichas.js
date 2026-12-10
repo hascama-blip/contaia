@@ -8,14 +8,16 @@ import { ahoraISO, hoy } from "../lib/formato.js";
 import { transferirStand } from "./stands.js";
 import { subirDocumentos } from "./documentos.js";
 
-/** "data:image/jpeg;base64,…" → File (para subirlo como documento). */
-function archivoDesdeDataURL(dataURL, nombre) {
+const EXTENSION = { "image/png": "png", "application/pdf": "pdf" };
+
+/** "data:image/jpeg;base64,…" o "data:application/pdf;base64,…" → File (para subirlo como documento o abrirlo). */
+export function archivoDesdeDataURL(dataURL, nombre) {
   const [cab, b64] = dataURL.split(",");
   const tipo = /data:([^;]+)/.exec(cab)?.[1] || "image/jpeg";
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new File([bytes], `${nombre}.${tipo === "image/png" ? "png" : "jpg"}`, { type: tipo });
+  return new File([bytes], `${nombre}.${EXTENSION[tipo] || "jpg"}`, { type: tipo });
 }
 
 /**

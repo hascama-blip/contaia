@@ -15,12 +15,24 @@
 //    queda como conflicto para revisar a mano.
 //  - Si dos fichas del archivo piden el mismo stand, primero va la antigua (con N°) y luego la
 //    nueva: así el historial queda antiguo → nuevo.
+//
+// El mismo archivo sirve para los expedientes de traspaso (solicitud de inscripción, contrato,
+// testamento…). Cada ficha puede traer, además:
+//  - `traspaso: { fecha, motivo, documento, observacion }`: los datos de SU traspaso (si no, se
+//    usan el motivo elegido en pantalla y la fecha de ingreso). Con este bloque el stand cambia
+//    de dueño aunque la persona ya tuviera N°.
+//  - `nota`: el texto de la observación con que se crea la ficha (en vez del de «foto del libro»).
+//  - en `fotos`, un PDF (data:application/pdf) y un `titulo`, que es el nombre con que queda
+//    el documento en la ficha.
 import { normalizar, nombreCompleto, tieneNumero, standsPorAsociado, existeStand, galeriaDeCodigo, etiquetaNumero, DUENO_ASOCIACION } from "./padron.js";
 import { numeroAHeredar } from "./propietarios.js";
 import { LISTAS } from "../config.js";
 
 export const TIPO_ARCHIVO = "censo-fichas-libro";
 export const NOMBRE_DOCUMENTO = "Ficha del libro de padrón";
+/** Adjuntos que acepta el archivo: foto de la ficha o PDF del expediente. */
+const ADJUNTO = /^data:(image\/(jpeg|png)|application\/pdf);base64,/;
+export const esPdf = (adjunto) => /^data:application\/pdf;/.test(adjunto?.dataURL || "");
 
 const t = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
 const dig = (v) => String(v ?? "").replace(/\D/g, "");
@@ -62,7 +74,11 @@ export function leerArchivoFichas(json) {
       hijos: Array.isArray(f.hijos) ? f.hijos : [],
       familiares: Array.isArray(f.familiares) ? f.familiares : [],
       dudas: Array.isArray(f.dudas) ? f.dudas : [],
-      fotos: Array.isArray(f.fotos) ? f.fotos.filter((x) => x && /^data:image\/(jpeg|png);base64,/.test(x.dataURL || "")) : [],
+      fotos: Array.isArray(f.fotos) ? f.fotos.filter((x) => x && ADJUNTO.test(x.dataURL || "")) : [],
+      traspaso: f.traspaso && typeof f.traspaso === "object"
+        ? { fecha: esFecha(f.traspaso.fecha) ? f.traspaso.fecha : "", motivo: t(f.traspaso.motivo), documento: t(f.traspaso.documento), observacion: t(f.traspaso.observacion) }
+        : null,
+      nota: t(f.nota),
     };
   });
   if (!fichas.length) throw new Error("El archivo no trae fichas.");
@@ -195,7 +211,9 @@ export function cambiosParaExistente(a, f, { asociados }) {
 export function fichaNuevaDesde(f, { asociados, fechaDocumento, ahora, por }) {
   const numeroLibre = f.numero && !asociados.some((x) => tieneNumero(x) && normalizar(x.numero) === normalizar(f.numero)) ? f.numero : "";
   const dudas = f.dudas.length ? ` Lecturas dudosas: ${f.dudas.join("; ")}.` : "";
-  const nota = `Ficha creada desde la foto de la ficha del libro de padrón${fechaDocumento ? ` (${fechaDocumento.split("-").reverse().join("/")})` : ""}. Revisar con la foto adjunta.${numeroLibre ? "" : " Completar el N° de asociado."}${dudas}`;
+  const nota = f.nota
+    ? `${f.nota}${dudas}`
+    : `Ficha creada desde la foto de la ficha del libro de padrón${fechaDocumento ? ` (${fechaDocumento.split("-").reverse().join("/")})` : ""}. Revisar con la foto adjunta.${numeroLibre ? "" : " Completar el N° de asociado."}${dudas}`;
   const celular = dig(f.celular);
   return {
     numero: numeroLibre, nombres: t(f.nombres), apellidoPaterno: t(f.apellidoPaterno), apellidoMaterno: t(f.apellidoMaterno),
@@ -215,14 +233,15 @@ export function fichaNuevaDesde(f, { asociados, fechaDocumento, ahora, por }) {
   };
 }
 
-/** Fecha del traspaso: la de ingreso de la ficha o la de las fotos; nunca futura ni anterior al dueño actual. */
+/** Fecha del traspaso: la que trae la ficha para su traspaso, la de ingreso o la de las fotos; nunca futura ni anterior al dueño actual. */
 function fechaTraspaso(f, stand, { fechaDocumento, hoyIso }) {
   const minimo = stand.propietarioDesde || "0000-00-00";
-  return [f.fechaIngreso, fechaDocumento, hoyIso].find((x) => esFecha(x) && x <= hoyIso && x >= minimo) || null;
+  return [f.traspaso?.fecha, f.fechaIngreso, fechaDocumento, hoyIso].find((x) => esFecha(x) && x <= hoyIso && x >= minimo) || null;
 }
 
 /** ¿La ficha indica que esta persona llegó DESPUÉS del dueño actual del stand? */
 function esLlegadaNueva(f, stand, dueno) {
+  if (f.traspaso) return true; // el archivo trae el traspaso (expediente de transferencia)
   if (!f.numero) return true; // nueva en el libro: aún sin N° de asociado
   const desdeDueno = stand.propietarioDesde || dueno?.fechaIngreso || "";
   return Boolean(f.fechaIngreso && desdeDueno && f.fechaIngreso > desdeDueno);
@@ -298,15 +317,17 @@ export async function procesarFichas(lote, estado, { ops, hoyIso, ahora, motivo 
           fila.stands.push({ codigo, accion: "conflicto", texto: `Figura a nombre de ${describir(dueno, stand)} desde ${stand.propietarioDesde}, fecha posterior a la de la ficha: no se cambió.` });
           continue;
         }
+        const motivoFicha = f.traspaso?.motivo || motivo;
+        const desde = describir(dueno, stand); // antes del traspaso: después el anterior ya cedió su N°
         const r = await ops.traspasar(codigo, {
-          nuevoId: id, fecha, motivo,
-          documento: NOMBRE_DOCUMENTO,
-          observacion: `Nuevo propietario según la ficha del libro de padrón${lote.fechaDocumento ? ` (foto del ${lote.fechaDocumento.split("-").reverse().join("/")})` : ""}.`,
+          nuevoId: id, fecha, motivo: motivoFicha,
+          documento: f.traspaso?.documento || NOMBRE_DOCUMENTO,
+          observacion: f.traspaso?.observacion || `Nuevo propietario según la ficha del libro de padrón${lote.fechaDocumento ? ` (foto del ${lote.fechaDocumento.split("-").reverse().join("/")})` : ""}.`,
         });
         if (extraCuenta(stand).cuenta) await ops.actualizarStand(codigo, extraCuenta(stand));
         fila.stands.push({
           codigo, accion: "traspaso",
-          texto: `Traspaso desde ${describir(dueno, stand)} el ${fecha.split("-").reverse().join("/")} (${motivo}); el anterior queda en el historial${r?.hereda ? ` · hereda el N° ${r.hereda}` : ""}${r?.anteriorSale ? " · el anterior queda «Transferido»" : ""}${notaCuenta(stand)}.`,
+          texto: `Traspaso desde ${desde} el ${fecha.split("-").reverse().join("/")} (${motivoFicha}); el anterior queda en el historial${r?.hereda ? ` · hereda el N° ${r.hereda}` : ""}${r?.anteriorSale ? " · el anterior queda «Transferido»" : ""}${notaCuenta(stand)}.`,
         });
       }
       for (const c of f.standsInvalidos) fila.stands.push({ codigo: c, accion: "conflicto", texto: "Ese número no existe en el plano: no se tomó." });
@@ -354,8 +375,11 @@ export function opsSimuladas(estado) {
   };
 }
 
-/** Nombre con que queda la foto en los documentos de la ficha (sin guiones: el portal los cambia por espacios). */
-export const nombreDocumento = (foto) => `${NOMBRE_DOCUMENTO} (${t(foto.nombre) || "foto"})`;
+/**
+ * Nombre con que queda el adjunto en los documentos de la ficha: su `titulo` si lo trae (PDF del
+ * expediente); si no, el de la foto del libro. Sin guiones ni barras: el portal los cambia por espacios.
+ */
+export const nombreDocumento = (foto) => t(foto.titulo).replace(/[\\/:]+/g, " ").replace(/\s+/g, " ") || `${NOMBRE_DOCUMENTO} (${t(foto.nombre) || "foto"})`;
 /** ¿La ficha ya tiene esa foto? Compara con el nombre visible y con el del archivo original. */
 export function yaAdjunta(a, foto) {
   const buscado = normalizar(nombreDocumento(foto)).replace(/[^a-z0-9ñ]/g, "");
