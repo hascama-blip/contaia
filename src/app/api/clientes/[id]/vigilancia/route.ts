@@ -3,12 +3,19 @@ import { esClienteDemo, demoNoDisponible, demoSunat, demoSire, demoSireEstado, d
 import { getClienteAutorizado, getCurrentUser, planDelEstudio } from "@/lib/auth";
 import { planIncluye } from "@/lib/modulos";
 import { cifrar } from "@/lib/cifrado";
-import { setVigilancia } from "@/lib/db";
+import { setVigilancia, getUserById } from "@/lib/db";
+import { venceVigilancia } from "@/lib/vigilanciaVence";
+import type { Usuario } from "@/lib/types";
 import { logAccion } from "@/lib/auditoria";
 
 export const runtime = "nodejs";
 
-const DIAS_VIGENCIA = 30;
+/** ¿La cuenta dueña (el administrador del estudio) guarda la clave todo el año? La marca el supremo. */
+async function cuentaAnual(user: Usuario | null): Promise<boolean> {
+  if (!user) return false;
+  const admin = user.parentId ? await getUserById(user.parentId) : user;
+  return admin?.vigilanciaAnual === true;
+}
 
 function estadoDe(c: NonNullable<Awaited<ReturnType<typeof getClienteAutorizado>>>) {
   const v = c.vigilancia;
@@ -28,11 +35,12 @@ export async function GET(_req: NextRequest, props: { params: Promise<{ id: stri
   const user = await getCurrentUser();
   { const d = demoNoDisponible(c); if (d) return d; }
   const plan = user ? await planDelEstudio(user) : "basico";
-  return NextResponse.json({ ...estadoDe(c), permitido: planIncluye(plan, "premium"), plan });
+  return NextResponse.json({ ...estadoDe(c), permitido: planIncluye(plan, "premium"), plan, anual: await cuentaAnual(user) });
 }
 
 // POST { solUser, solPass, acepto:true } → activa: guarda la Clave SOL CIFRADA
-// con vigencia de 30 días. Solo Premium / Equipo y con consentimiento explícito.
+// con vigencia de 30 días (o hasta el 31 de diciembre en las cuentas "todo el año" que marca el
+// supremo). Solo Premium / Equipo y con consentimiento explícito.
 export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
   const c = await getClienteAutorizado(params.id);
@@ -50,15 +58,16 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   if (!solUser || !solPass) return NextResponse.json({ error: "Ingresa el Usuario SOL y la Clave SOL." }, { status: 400 });
 
   const ahora = new Date();
-  const vence = new Date(ahora.getTime() + DIAS_VIGENCIA * 86400000);
+  const anual = await cuentaAnual(user);
+  const vence = new Date(venceVigilancia(anual, ahora));
   // Mensajes ya conocidos: no se vuelven a avisar.
   const vistos = Array.from(new Set([...(c.vigilancia?.vistos ?? []), ...((c.buzon?.mensajes ?? []).map((m) => m.id).filter(Boolean))]));
   const upd = await setVigilancia(c.id, {
     activo: true, solUser, claveEnc: cifrar(solPass), guardadaAt: ahora.toISOString(), venceAt: vence.toISOString(),
     aceptadoPor: user.id, vistos, erroresSeguidos: 0,
   });
-  await logAccion({ area: "vigilancia", accion: "Activó la vigilancia del buzón (Clave SOL cifrada, 30 días)", clienteId: c.id, clienteNombre: c.razonSocial }).catch(() => {});
-  return NextResponse.json({ ok: true, ...estadoDe(upd!), permitido: true, plan });
+  await logAccion({ area: "vigilancia", accion: `Activó la vigilancia del buzón (Clave SOL cifrada, ${anual ? "hasta fin de año" : "30 días"})`, clienteId: c.id, clienteNombre: c.razonSocial }).catch(() => {});
+  return NextResponse.json({ ok: true, ...estadoDe(upd!), permitido: true, plan, anual });
 }
 
 // DELETE → desactiva y BORRA la clave guardada.

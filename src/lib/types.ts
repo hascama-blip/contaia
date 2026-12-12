@@ -153,6 +153,9 @@ export interface Usuario {
   modoGrabacionHasta?: string;
   /** El supremo le habilitó el MODO SIMULACIÓN (empresas demo + modo grabación). */
   permisoDemo?: boolean;
+  /** Vigilancia del buzón "todo el año" (la marca el supremo; p. ej. ASENCO): la Clave SOL de sus empresas
+   *  se guarda hasta el 31 de diciembre en vez de 30 días. El 1 de enero se borran y deben registrarlas de nuevo. */
+  vigilanciaAnual?: boolean;
   /** Constancias de aceptación de la Política de seguridad y de la
    *  Declaración de responsabilidad (una por versión aceptada). */
   aceptaciones?: AceptacionLegal[];

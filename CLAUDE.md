@@ -623,6 +623,22 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
   de la declaración mensual = opcional y POR EMPRESA: solo las marcadas (`Cliente.avisoVencimiento`, ninguna por
   defecto; `setAvisoVencimiento`), lista con casillas en Alertas (`/api/alertas`: `vencimientoEmpresa` /
   `vencimientoTodas`, solo admin del estudio); el interruptor general `alertas.cronograma` sigue como pausa global.
+  **Cambios pedidos por el dueño (dic-2026)**: (3) **Revisión forzada por cuenta**: el supremo elige una cuenta y lanza AHORA
+  la revisión automática del buzón de todas sus empresas vigiladas (Supremo → "Vigilancia del buzón por cuenta",
+  `BuzonSupremo.tsx`, `/api/supremo/buzon` con `bloqueoSupremo`; `revisarBuzonesDeCuenta` en `nocturna.ts`). Es la MISMA
+  revisión de cada noche (el cuerpo del bucle pasó tal cual a `revisarBuzonDe`, que devuelve en una frase qué pasó): mismas
+  reglas, avisa a la CUENTA lo nuevo, no repite lo ya visto y un rechazo de SUNAT cuenta para las 3 veces que borran la clave.
+  Corre en segundo plano con avance en pantalla (`estadoRevisionForzada`, en memoria), una sola a la vez y nunca junto con la
+  tarea nocturna (mismo candado `corriendo`). Solo entran las empresas con la vigilancia activa: sin la Clave SOL guardada no
+  hay cómo entrar a su buzón. (4) **Clave todo el año para ciertas cuentas** (p. ej. ASENCO): `Usuario.vigilanciaAnual` (casilla
+  del mismo panel; `setVigilanciaAnual`); en esas cuentas la clave no vence a los 30 días sino el 31 de diciembre, hora de Lima
+  (`src/lib/vigilanciaVence.ts`: `venceVigilancia`, `finDeAnioLima`). Al marcar, las claves ya guardadas pasan a vencer el 31/12;
+  al desmarcar, como máximo a 30 días. El 1 de enero la tarea nocturna las borra todas (regla de vencimiento de siempre) y
+  envía UN solo aviso por cuenta con la lista de empresas ("Nuevo año: registra otra vez la Clave SOL…", `avisarFinDeAnio`);
+  la cuenta debe registrarlas de nuevo en cada ficha. El panel de vigilancia de la ficha muestra el texto según la cuenta
+  (`anual` en `/api/clientes/[id]/vigilancia`). Los agentes autónomos de Kallpa usan esa misma clave, así que en esas cuentas
+  no se detienen cada 30 días. Probado con SUNAT y correo simulados (19 + 8 + 6 comprobaciones); la lectura real del buzón no
+  cambió.
 - **PDF**: usar `./pdfTexto` (adaptador de unpdf 1.x que conserva el formato de texto anterior).
 - **Next 15**: `params`, `searchParams`, `cookies()` y `headers()` son asíncronos (usar `await`).
 - **Contenedor** (Lightsail, `deploy/`): Dockerfile en dos etapas; la app corre como usuario

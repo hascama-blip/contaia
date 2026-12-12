@@ -5,6 +5,7 @@ import { elegirAvisosBuzon, textoAvisoBuzon } from "./avisosBuzon";
 import { proximosVencimientos } from "./cronogramaSunat";
 import { devenguePorDeclarar, nombrePeriodo } from "./planilla";
 import { ejecutarAgentesKallpa } from "./kallpaAuto";
+import type { Cliente, Usuario } from "./types";
 import { planEfectivo, diasParaVencerPlan } from "./auth";
 import { planIncluye, PLAN_LABEL } from "./modulos";
 import {
@@ -24,6 +25,10 @@ import {
 //       anteriores quedan como vistas y no se envían (antes salían todas:
 //       más de 300 mensajes en una noche).
 //     · Lo que tenga más de MAX_DIAS_AVISO_BUZON días nunca se avisa.
+//     Cuentas "todo el año" (`Usuario.vigilanciaAnual`, las marca el supremo): la clave se guarda hasta
+//     el 31 de diciembre; el 1 de enero se borran todas y se avisa UNA vez por cuenta.
+//     El supremo puede lanzar esta misma revisión para UNA cuenta en cualquier momento
+//     (`revisarBuzonesDeCuenta`, panel Supremo).
 //     Clave vencida (30 días) o rechazada 3 veces → se desactiva, se borra la
 //     clave y se avisa.
 //  2) Cronograma: SOLO las empresas marcadas en Alertas (`avisoVencimiento`) que
@@ -65,6 +70,146 @@ const fmtPeriodo = (p: string) => { const [y, m] = p.split("-"); return `${MESES
 
 let corriendo = false;
 
+/** Cuentas "todo el año" cuyas claves se borraron por fin de año en esta pasada. */
+type FinDeAnio = Map<string, { dueno: Usuario; empresas: string[] }>;
+
+/** Revisa el buzón de UNA empresa vigilada (mismas reglas de siempre) y devuelve qué pasó, en una frase. */
+async function revisarBuzonDe(c: Cliente, r: ResumenNocturna, finDeAnio: FinDeAnio, leer: typeof consultarBuzon = consultarBuzon): Promise<string> {
+  const v = c.vigilancia!;
+  const dueno = c.ownerId ? await getUserById(c.ownerId) : null;
+  if (!dueno) return "sin cuenta dueña";
+  // Plan: solo Premium/Equipo mantienen la vigilancia.
+  if (!planIncluye(planEfectivo(dueno), "premium")) {
+    await setVigilancia(c.id, null); r.desactivadas++;
+    await enviarAlerta(dueno, { tipo: "sistema", titulo: `Vigilancia del buzón desactivada: ${c.razonSocial}`, texto: "Tu plan ya no incluye la vigilancia automática del buzón. La Clave SOL guardada fue borrada.", href: `/clientes/${c.id}` });
+    return "vigilancia desactivada: el plan de la cuenta ya no la incluye";
+  }
+  // Clave vencida (30 días) → borrar y pedir que la vuelvan a escribir.
+  if (v.venceAt && v.venceAt < new Date().toISOString()) {
+    await setVigilancia(c.id, null); r.desactivadas++;
+    // Cuentas "todo el año": un solo aviso por cuenta con todas sus empresas (se envía al terminar la pasada).
+    if (dueno.vigilanciaAnual) {
+      const g = finDeAnio.get(dueno.id) ?? { dueno, empresas: [] as string[] };
+      g.empresas.push(c.razonSocial); finDeAnio.set(dueno.id, g);
+      return "terminó el año: la clave guardada se borró";
+    }
+    await enviarAlerta(dueno, { tipo: "sistema", titulo: `Renueva la Clave SOL de ${c.razonSocial}`, texto: "Pasaron 30 días: por seguridad la clave guardada se borró y la vigilancia del buzón quedó pausada. Vuelve a activarla en la ficha de la empresa.", href: `/clientes/${c.id}` });
+    return "clave vencida (30 días): se borró";
+  }
+  let solPass = "";
+  try { solPass = descifrar(v.claveEnc); } catch { r.errores.push(`${c.razonSocial}: no se pudo descifrar la clave`); return "no se pudo leer la clave guardada"; }
+  try {
+    const res = await leer({ ruc: c.ruc, solUser: v.solUser, solPass, dias: 4 });
+    r.consultadas++;
+    if (res.loginError) {
+      const n = (v.erroresSeguidos ?? 0) + 1;
+      if (n >= 3) {
+        await setVigilancia(c.id, null); r.desactivadas++;
+        await enviarAlerta(dueno, { tipo: "sistema", titulo: `Clave SOL rechazada: ${c.razonSocial}`, texto: "SUNAT rechazó el acceso 3 noches seguidas. La clave guardada se borró y la vigilancia quedó pausada. Revisa tus accesos y vuelve a activarla.", href: `/clientes/${c.id}` });
+      } else {
+        await patchVigilancia(c.id, { erroresSeguidos: n, ultimoError: res.error ?? "Login rechazado", ultimoChequeo: new Date().toISOString() });
+      }
+      return n >= 3 ? "SUNAT rechazó el acceso 3 veces: la clave se borró" : `SUNAT rechazó el acceso (${n} de 3)`;
+    }
+    // El buzón es un historial: lo leído se AGREGA a lo guardado de la empresa.
+    await mergeBuzon(c.id, res.mensajes).catch(() => null);
+    const vistos = new Set(v.vistos ?? []);
+    const sel = elegirAvisosBuzon(res.mensajes, v);
+    const { nuevos, avisar } = sel;
+    r.mensajesNuevos += nuevos.length;
+    let avisado = false;
+    if (avisar.length) {
+      const m = avisar[0];
+      // PDF adjunto de la más reciente: se descarga (y queda guardado) para
+      // enviarlo junto con el aviso por Telegram y correo.
+      let adjunto: { nombre: string; pdf: Buffer } | null = await getBuzonAdjunto(c.id, m.id).catch(() => null);
+      if (!adjunto && m.adjuntos !== 0) {
+        try {
+          const d = await descargarAdjuntoBuzon({ ruc: c.ruc, solUser: v.solUser, solPass, codMensaje: m.id, asunto: m.asunto, fecha: m.fecha, origen: m.origen, adjuntos: m.adjuntos });
+          if (d.ok && d.pdfBase64) {
+            const pdf = Buffer.from(d.pdfBase64, "base64");
+            const nombre = d.filename ?? `mensaje-${m.id}.pdf`;
+            await setBuzonAdjunto(c.id, m.id, pdf, nombre).catch(() => {});
+            adjunto = { nombre, pdf };
+          }
+        } catch (e) { r.errores.push(`${c.razonSocial} · PDF ${m.id}: ${e instanceof Error ? e.message : "error"}`); }
+      }
+      const { titulo, texto } = textoAvisoBuzon(c, sel, Boolean(adjunto));
+      const env = await enviarAlerta(dueno, { tipo: "buzon", titulo, texto, href: `/clientes/${c.id}` }, adjunto);
+      if (env.telegram || env.email) { r.alertasBuzon++; avisado = true; }
+      if (env.errores.length) r.errores.push(`${c.razonSocial}: ${env.errores.join(" · ")}`);
+    }
+    // Todo lo leído queda como visto (también lo pasado que no se envió).
+    for (const m of nuevos) vistos.add(m.id);
+    await patchVigilancia(c.id, {
+      vistos: Array.from(vistos).slice(-500), erroresSeguidos: 0, ultimoError: undefined,
+      base: true, ultimoChequeo: new Date().toISOString(), ...(avisado ? { ultimaAlerta: new Date().toISOString() } : {}),
+    });
+    return avisado ? `${nuevos.length} notificación(es) nueva(s): aviso enviado a la cuenta` : nuevos.length ? `${nuevos.length} nueva(s), sin aviso (antiguas o sin canal de alertas)` : "sin novedades";
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "error";
+    r.errores.push(`${c.razonSocial}: ${msg}`);
+    await patchVigilancia(c.id, { ultimoError: msg, ultimoChequeo: new Date().toISOString() });
+    return `error: ${msg}`;
+  }
+
+}
+
+/** Un solo aviso por cuenta "todo el año": hay que volver a registrar las claves. */
+async function avisarFinDeAnio(finDeAnio: FinDeAnio): Promise<void> {
+  for (const { dueno, empresas } of finDeAnio.values()) {
+    await enviarAlerta(dueno, {
+      tipo: "sistema", titulo: `Nuevo año: registra otra vez la Clave SOL de ${empresas.length} empresa(s)`,
+      texto: `Terminó el año y, por seguridad, se borraron las claves guardadas para vigilar el buzón. La vigilancia quedó pausada hasta que las registres de nuevo en la ficha de cada empresa: ${empresas.slice(0, 25).join(", ")}${empresas.length > 25 ? ` y ${empresas.length - 25} más` : ""}.`,
+      href: "/clientes",
+    });
+  }
+}
+
+// ---- Revisión FORZADA de una cuenta (la lanza el supremo) -----------------------------------
+// Misma revisión automática del buzón, pero ahora y solo para las empresas vigiladas de una cuenta.
+// Corre en segundo plano (un buzón tarda cerca de un minuto) y no se cruza con la tarea nocturna.
+
+export interface RevisionForzada {
+  cuentaId: string; cuenta: string; enCurso: boolean; iniciadaAt: string; terminadaAt?: string;
+  total: number; hechas: number; actual?: string;
+  empresas: { razonSocial: string; ruc: string; resultado: string }[];
+  resumen?: string;
+}
+let revision: RevisionForzada | null = null;
+export const estadoRevisionForzada = (): RevisionForzada | null => revision;
+
+/** Lanza la revisión de los buzones vigilados de una cuenta. Devuelve el estado inicial o por qué no se pudo. */
+export async function revisarBuzonesDeCuenta(cuentaId: string, cuenta: string, opc: { leer?: typeof consultarBuzon } = {}): Promise<RevisionForzada | { error: string }> {
+  if (corriendo) return { error: revision?.enCurso ? `Ya hay una revisión en curso (${revision.cuenta}).` : "La tarea nocturna está corriendo ahora: espera a que termine." };
+  const vigiladas = (await listClientesVigilados()).filter((c) => c.ownerId === cuentaId && !c.demo);
+  if (!vigiladas.length) return { error: "Esa cuenta no tiene empresas con la vigilancia del buzón activa (sin la Clave SOL guardada no se puede entrar a su buzón)." };
+  corriendo = true;
+  const estado: RevisionForzada = { cuentaId, cuenta, enCurso: true, iniciadaAt: new Date().toISOString(), total: vigiladas.length, hechas: 0, empresas: [] };
+  revision = estado;
+  const r: ResumenNocturna = { fecha: fechaISO(hoyLima()), vigiladas: vigiladas.length, consultadas: 0, mensajesNuevos: 0, alertasBuzon: 0, alertasCronograma: 0, alertasPlan: 0, desactivadas: 0, errores: [], duracionSeg: 0 };
+  const t0 = Date.now();
+  void (async () => {
+    const finDeAnio: FinDeAnio = new Map();
+    try {
+      for (const c of vigiladas) {
+        estado.actual = c.razonSocial;
+        let resultado = "";
+        try { resultado = await revisarBuzonDe(c, r, finDeAnio, opc.leer); } catch (e) { resultado = `error: ${e instanceof Error ? e.message : "desconocido"}`; }
+        estado.empresas.push({ razonSocial: c.razonSocial, ruc: c.ruc, resultado });
+        estado.hechas++;
+      }
+      await avisarFinDeAnio(finDeAnio).catch(() => {});
+    } finally {
+      corriendo = false;
+      estado.enCurso = false; estado.actual = undefined; estado.terminadaAt = new Date().toISOString();
+      estado.resumen = `${r.consultadas} de ${r.vigiladas} buzones leídos · ${r.mensajesNuevos} notificación(es) nueva(s) · ${r.alertasBuzon} aviso(s) enviado(s) · ${r.desactivadas} vigilancia(s) desactivada(s) · ${Math.round((Date.now() - t0) / 1000)} s`;
+    }
+  })();
+  return estado;
+}
+
+
 /** Ejecuta la tarea. `forzar` ignora el "ya corrió hoy". */
 export async function ejecutarNocturna(opts: { forzar?: boolean } = {}): Promise<ResumenNocturna | { omitida: string }> {
   const hoy = fechaISO(hoyLima());
@@ -80,77 +225,9 @@ export async function ejecutarNocturna(opts: { forzar?: boolean } = {}): Promise
     // ---------- 1) Buzón vigilado ----------
     const vigiladas = await listClientesVigilados();
     r.vigiladas = vigiladas.length;
-    for (const c of vigiladas) {
-      const v = c.vigilancia!;
-      const dueno = c.ownerId ? await getUserById(c.ownerId) : null;
-      if (!dueno) continue;
-      // Plan: solo Premium/Equipo mantienen la vigilancia.
-      if (!planIncluye(planEfectivo(dueno), "premium")) {
-        await setVigilancia(c.id, null); r.desactivadas++;
-        await enviarAlerta(dueno, { tipo: "sistema", titulo: `Vigilancia del buzón desactivada: ${c.razonSocial}`, texto: "Tu plan ya no incluye la vigilancia automática del buzón. La Clave SOL guardada fue borrada.", href: `/clientes/${c.id}` });
-        continue;
-      }
-      // Clave vencida (30 días) → borrar y pedir que la vuelvan a escribir.
-      if (v.venceAt && v.venceAt < new Date().toISOString()) {
-        await setVigilancia(c.id, null); r.desactivadas++;
-        await enviarAlerta(dueno, { tipo: "sistema", titulo: `Renueva la Clave SOL de ${c.razonSocial}`, texto: "Pasaron 30 días: por seguridad la clave guardada se borró y la vigilancia del buzón quedó pausada. Vuelve a activarla en la ficha de la empresa.", href: `/clientes/${c.id}` });
-        continue;
-      }
-      let solPass = "";
-      try { solPass = descifrar(v.claveEnc); } catch { r.errores.push(`${c.razonSocial}: no se pudo descifrar la clave`); continue; }
-      try {
-        const res = await consultarBuzon({ ruc: c.ruc, solUser: v.solUser, solPass, dias: 4 });
-        r.consultadas++;
-        if (res.loginError) {
-          const n = (v.erroresSeguidos ?? 0) + 1;
-          if (n >= 3) {
-            await setVigilancia(c.id, null); r.desactivadas++;
-            await enviarAlerta(dueno, { tipo: "sistema", titulo: `Clave SOL rechazada: ${c.razonSocial}`, texto: "SUNAT rechazó el acceso 3 noches seguidas. La clave guardada se borró y la vigilancia quedó pausada. Revisa tus accesos y vuelve a activarla.", href: `/clientes/${c.id}` });
-          } else {
-            await patchVigilancia(c.id, { erroresSeguidos: n, ultimoError: res.error ?? "Login rechazado", ultimoChequeo: new Date().toISOString() });
-          }
-          continue;
-        }
-        // El buzón es un historial: lo leído se AGREGA a lo guardado de la empresa.
-        await mergeBuzon(c.id, res.mensajes).catch(() => null);
-        const vistos = new Set(v.vistos ?? []);
-        const sel = elegirAvisosBuzon(res.mensajes, v);
-        const { nuevos, avisar } = sel;
-        r.mensajesNuevos += nuevos.length;
-        let avisado = false;
-        if (avisar.length) {
-          const m = avisar[0];
-          // PDF adjunto de la más reciente: se descarga (y queda guardado) para
-          // enviarlo junto con el aviso por Telegram y correo.
-          let adjunto: { nombre: string; pdf: Buffer } | null = await getBuzonAdjunto(c.id, m.id).catch(() => null);
-          if (!adjunto && m.adjuntos !== 0) {
-            try {
-              const d = await descargarAdjuntoBuzon({ ruc: c.ruc, solUser: v.solUser, solPass, codMensaje: m.id, asunto: m.asunto, fecha: m.fecha, origen: m.origen, adjuntos: m.adjuntos });
-              if (d.ok && d.pdfBase64) {
-                const pdf = Buffer.from(d.pdfBase64, "base64");
-                const nombre = d.filename ?? `mensaje-${m.id}.pdf`;
-                await setBuzonAdjunto(c.id, m.id, pdf, nombre).catch(() => {});
-                adjunto = { nombre, pdf };
-              }
-            } catch (e) { r.errores.push(`${c.razonSocial} · PDF ${m.id}: ${e instanceof Error ? e.message : "error"}`); }
-          }
-          const { titulo, texto } = textoAvisoBuzon(c, sel, Boolean(adjunto));
-          const env = await enviarAlerta(dueno, { tipo: "buzon", titulo, texto, href: `/clientes/${c.id}` }, adjunto);
-          if (env.telegram || env.email) { r.alertasBuzon++; avisado = true; }
-          if (env.errores.length) r.errores.push(`${c.razonSocial}: ${env.errores.join(" · ")}`);
-        }
-        // Todo lo leído queda como visto (también lo pasado que no se envió).
-        for (const m of nuevos) vistos.add(m.id);
-        await patchVigilancia(c.id, {
-          vistos: Array.from(vistos).slice(-500), erroresSeguidos: 0, ultimoError: undefined,
-          base: true, ultimoChequeo: new Date().toISOString(), ...(avisado ? { ultimaAlerta: new Date().toISOString() } : {}),
-        });
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : "error";
-        r.errores.push(`${c.razonSocial}: ${msg}`);
-        await patchVigilancia(c.id, { ultimoError: msg, ultimoChequeo: new Date().toISOString() });
-      }
-    }
+    const finDeAnio: FinDeAnio = new Map();
+    for (const c of vigiladas) await revisarBuzonDe(c, r, finDeAnio);
+    await avisarFinDeAnio(finDeAnio).catch(() => {});
 
     // ---------- 2) Cronograma DDJJ + 3) Plan, por estudio ----------
     for (const admin of await listAdmins()) {
