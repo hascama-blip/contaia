@@ -6,13 +6,15 @@ import { getSolPass, getSolUser } from "@/lib/solSession";
 
 interface Estado {
   activo: boolean; permitido: boolean; plan: string; solUser?: string; guardadaAt?: string; venceAt?: string;
+  /** Cuenta "todo el año": la clave se guarda hasta el 31 de diciembre (lo decide el administrador de la plataforma). */
+  anual?: boolean;
   ultimoChequeo?: string | null; ultimoError?: string | null; ultimaAlerta?: string | null; vistos?: number;
 }
 const fmt = (iso?: string | null) => { if (!iso) return "—"; try { return new Date(iso).toLocaleString("es-PE", { dateStyle: "short", timeStyle: "short" }); } catch { return iso; } };
 
 // Vigilancia automática del buzón (opt-in). La Clave SOL se guarda CIFRADA en el
-// servidor solo si la persona acepta; vence a los 30 días y se borra al
-// desactivar. Cada madrugada se consulta el buzón y se avisa (Telegram/correo)
+// servidor solo si la persona acepta; vence a los 30 días (o el 31 de diciembre en las
+// cuentas "todo el año") y se borra al desactivar. Cada madrugada se consulta el buzón y se avisa (Telegram/correo)
 // de cada notificación nueva.
 export default function VigilanciaBuzonPanel({ clienteId, solUserGuardado }: { clienteId: string; solUserGuardado: string }) {
   const [e, setE] = useState<Estado | null>(null);
@@ -34,7 +36,7 @@ export default function VigilanciaBuzonPanel({ clienteId, solUserGuardado }: { c
     if (!solPass) { setErr("Carga primero la Clave SOL en “Accesos SOL” (arriba)."); return; }
     if (!acepto) { setErr("Marca la casilla de consentimiento para guardar la clave cifrada."); return; }
     // Confirmación explícita: activar guarda la Clave SOL cifrada en el servidor.
-    if (!confirm("¿Activar la vigilancia del buzón?\n\nLa Clave SOL de esta empresa se guardará cifrada en el servidor durante 30 días para revisar el buzón cada madrugada. Puedes desactivarla cuando quieras.")) return;
+    if (!confirm(`¿Activar la vigilancia del buzón?\n\nLa Clave SOL de esta empresa se guardará cifrada en el servidor ${e?.anual ? `hasta el 31 de diciembre de ${new Date().getFullYear()}` : "durante 30 días"} para revisar el buzón cada madrugada. Puedes desactivarla cuando quieras.`)) return;
     setBusy(true);
     try {
       const r = await fetch(`/api/clientes/${clienteId}/vigilancia`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ solUser, solPass, acepto: true }) });
@@ -86,7 +88,7 @@ export default function VigilanciaBuzonPanel({ clienteId, solUserGuardado }: { c
             <p>Última alerta: {fmt(e.ultimaAlerta)} · {e.vistos ?? 0} mensaje(s) conocidos</p>
           </div>
           {e.ultimoError && <p className="rounded-lg bg-red-50 px-3 py-1.5 text-xs text-red-600">Último error: {e.ultimoError}</p>}
-          <p className="text-xs text-slate-400">A los 30 días la clave se borra sola y hay que volver a escribirla. Si SUNAT la rechaza 3 noches seguidas, también se borra y se te avisa.</p>
+          <p className="text-xs text-slate-400">{e.anual ? "Tu cuenta guarda la clave todo el año: el 31 de diciembre se borra sola y en enero hay que volver a escribirla." : "A los 30 días la clave se borra sola y hay que volver a escribirla."} Si SUNAT la rechaza 3 noches seguidas, también se borra y se te avisa.</p>
           <button className="btn-ghost text-sm text-red-600" onClick={desactivar} disabled={busy}>Dejar de vigilar y borrar la clave</button>
         </div>
       ) : (
@@ -96,7 +98,7 @@ export default function VigilanciaBuzonPanel({ clienteId, solUserGuardado }: { c
             <span>
               <strong>Acepto</strong> que Radar guarde la <strong>Clave SOL</strong> de esta empresa <strong>cifrada</strong> en su servidor,
               únicamente para consultar el buzón SUNAT de forma automática cada madrugada. Entiendo que la clave
-              <strong> vence a los 30 días</strong>, que puedo <strong>borrarla en cualquier momento</strong> y que nunca se muestra ni se comparte.
+              <strong> {e?.anual ? `se guarda hasta el 31 de diciembre de ${new Date().getFullYear()}` : "vence a los 30 días"}</strong>, que puedo <strong>borrarla en cualquier momento</strong> y que nunca se muestra ni se comparte.
             </span>
           </label>
           <button className="btn-primary text-sm" onClick={activar} disabled={busy || !acepto}>

@@ -697,6 +697,26 @@ export async function patchVigilancia(clienteId: string, patch: Partial<Vigilanc
   await writeStore(store);
 });
 }
+/** Marca (o quita) la vigilancia "todo el año" de una cuenta y ajusta la vigencia de las claves que ya tiene
+ *  guardadas: al marcar, hasta `finAnio`; al quitar, como máximo 30 días desde hoy. Devuelve cuántas cambió. */
+export async function setVigilanciaAnual(adminId: string, valor: boolean, finAnio: string, en30dias: string): Promise<{ usuario: Usuario; ajustadas: number } | null> {
+  return conBloqueoStore(async () => {
+  const store = await readStore();
+  const u = (store.users ?? []).find((x) => x.id === adminId && !x.parentId && x.rol !== "supremo");
+  if (!u) return null;
+  if (valor) u.vigilanciaAnual = true; else delete u.vigilanciaAnual;
+  let ajustadas = 0;
+  for (const c of store.clientes) {
+    const v = c.vigilancia;
+    if (c.ownerId !== adminId || !v?.activo) continue;
+    const nueva = valor ? finAnio : (v.venceAt && v.venceAt < en30dias ? v.venceAt : en30dias);
+    if (v.venceAt !== nueva) { v.venceAt = nueva; ajustadas++; }
+  }
+  await writeStore(store);
+  return { usuario: u, ajustadas };
+});
+}
+
 export async function listClientesVigilados(): Promise<Cliente[]> {
   const store = await readStore();
   return store.clientes.filter((c) => c.vigilancia?.activo);
