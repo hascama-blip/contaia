@@ -187,10 +187,13 @@ let revision: RevisionForzada | null = null;
 export const estadoRevisionForzada = (): RevisionForzada | null => revision;
 
 /** Lanza la revisión de los buzones vigilados de una cuenta. Devuelve el estado inicial o por qué no se pudo. */
-export async function revisarBuzonesDeCuenta(cuentaId: string, cuenta: string, opc: { leer?: typeof consultarBuzon } = {}): Promise<RevisionForzada | { error: string }> {
+export async function revisarBuzonesDeCuenta(cuentaId: string, cuenta: string, opc: { leer?: typeof consultarBuzon; omitirDesde?: string } = {}): Promise<RevisionForzada | { error: string }> {
   if (corriendo) return { error: revision?.enCurso ? `Ya hay una revisión en curso (${revision.cuenta}).` : "La tarea nocturna está corriendo ahora: espera a que termine." };
-  const vigiladas = (await listClientesVigilados()).filter((c) => c.ownerId === cuentaId && !c.demo);
-  if (!vigiladas.length) return { error: "Esa cuenta no tiene empresas con la vigilancia del buzón activa (sin la Clave SOL guardada no se puede entrar a su buzón)." };
+  const todas = (await listClientesVigilados()).filter((c) => c.ownerId === cuentaId && !c.demo);
+  if (!todas.length) return { error: "Esa cuenta no tiene empresas con la vigilancia del buzón activa (sin la Clave SOL guardada no se puede entrar a su buzón)." };
+  // Continuar una revisión interrumpida: no se repiten las que ya se revisaron BIEN desde `omitirDesde`.
+  const vigiladas = opc.omitirDesde ? todas.filter((c) => !((c.vigilancia?.ultimoChequeo ?? "") >= opc.omitirDesde! && !c.vigilancia?.ultimoError)) : todas;
+  if (!vigiladas.length) return { error: "No falta ninguna: todas las empresas de esa cuenta ya se revisaron bien hace poco." };
   corriendo = true;
   const estado: RevisionForzada = { cuentaId, cuenta, enCurso: true, iniciadaAt: new Date().toISOString(), total: vigiladas.length, hechas: 0, empresas: [] };
   revision = estado;
