@@ -653,6 +653,26 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
   marcar que la cuenta autorizó el guardado y que su plan incluya la vigilancia (si no, la noche borraría las claves). Las
   claves NO se comprueban contra SUNAT al cargar (se verifican en la primera revisión) y nunca vuelven en la respuesta ni
   quedan en claro en disco; el Excel no se guarda. Máx. 500 filas / 5 MB. Probado: 12 + 6 comprobaciones.
+  (7) **El Excel de claves puede ser el CUADRO PROPIO del estudio** (caso real: `RUC CLIENTES 2026.xlsx` de ASENCO, 14 hojas;
+  `ubicar` en `vigilanciaMasiva.ts`): encabezado en dos filas con celdas combinadas (grupo «CLAVE SOL» sobre RUC · USUARIO ·
+  CLAVE), la 1.ª columna «RUC» es solo el N° de orden (la columna del RUC se reconoce por sus DATOS: 11 dígitos), varios pares
+  usuario/clave en la misma hoja (SOL, AFP, detracciones/BN, Tribunal Fiscal: se toma el de SUNAT, `T_SOL`/`T_OTRA`) y varias
+  hojas. Flujo en dos pasos: al elegir el archivo se pide la **vista previa** (`previa=1`, sin claves: por hoja, empresas
+  completas, cuántas son de la cuenta, columnas detectadas; `vistaPrevia` propone las hojas que aportan empresas de la cuenta)
+  y luego se cargan las hojas marcadas (`hojas` = JSON de nombres). Mismo RUC con los mismos accesos en otra hoja = se ignora;
+  con otros accesos = vale la primera hoja y la fila sale "por revisar". Las empresas del Excel que no son de la cuenta van
+  aparte (`fuera`, no son error). Probado con el Excel real: 77 empresas en «CLIENTES ACTIVOS» (C · D · E), claves
+  descifradas = las del Excel en las 64 de la cuenta de prueba.
+  (8) **Revisión forzada: el avance se consulta liviano** (caso real: la revisión "iba por la 3.ª empresa" y la pantalla dio
+  «No se pudo cargar»; el servidor se reinició). Causa: el panel pedía cada 4 s, sin esperar la respuesta anterior, la lista
+  completa de cuentas, y esa lista leía el store una vez POR CUENTA (store de ~37 MB y 48 cuentas = 16 s por consulta; se
+  acumulaban hasta agotar la memoria). Ahora: `GET /api/supremo/buzon?estado=1` devuelve solo el avance (no lee empresas), el
+  panel lo pide cada 5 s encadenado (nunca dos a la vez) y `cuentas()` lee las empresas UNA vez (1.2 s). Si el servidor se
+  reinicia a mitad (el avance vive en memoria), el panel lo detecta y ofrece **"Continuar con las que faltan"**
+  (`faltantes: true` → `revisarBuzonesDeCuenta(..., { omitirDesde })`: no repite las revisadas BIEN en las últimas 3 horas;
+  las que dieron error sí). La fila de cada cuenta muestra "N revisada(s) hace poco", "Revisar solo las N que faltan" y, al
+  pulsar "N con error", los motivos agrupados (`errores`). ⚠️ Regla general: ninguna pantalla debe sondear con `setInterval`
+  una ruta que lea el store por cada cuenta o empresa.
 - **PDF**: usar `./pdfTexto` (adaptador de unpdf 1.x que conserva el formato de texto anterior).
 - **Next 15**: `params`, `searchParams`, `cookies()` y `headers()` son asíncronos (usar `await`).
 - **Contenedor** (Lightsail, `deploy/`): Dockerfile en dos etapas; la app corre como usuario
