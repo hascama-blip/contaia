@@ -639,6 +639,20 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
   (`anual` en `/api/clientes/[id]/vigilancia`). Los agentes autónomos de Kallpa usan esa misma clave, así que en esas cuentas
   no se detienen cada 30 días. Probado con SUNAT y correo simulados (19 + 8 + 6 comprobaciones); la lectura real del buzón no
   cambió.
+  (5) **La forzada mira desde el día anterior** (pedido del dueño): `revisarBuzonDe(..., desde = desdeAyerLima())` →
+  `elegirAvisosBuzon(..., { desde })`: solo se avisa lo que llegó desde ayer 00:00 (Lima) hasta el momento en que se lanza;
+  en la primera lectura, a lo más la última y solo si es de ayer u hoy. Con la vigilancia ya en marcha, lo anterior que aún
+  se puede avisar (≤ 10 días) NO se marca visto (`SeleccionBuzon.marcar`): lo avisa la revisión de la noche, que no cambió.
+  (6) **Carga masiva de claves por Excel** (pedido del dueño: una cuenta con más de 70 empresas; botón "Cargar claves (Excel)"
+  de cada cuenta en el mismo panel; `src/lib/vigilanciaMasiva.ts`, `POST` con formulario a `/api/supremo/buzon`, plantilla en
+  `?plantilla=1`): columnas RUC · Usuario SOL · Clave SOL (· Razón social), reconocidas por su título en cualquier orden o
+  A·B·C·D sin títulos. A cada empresa de ESA cuenta se le activa la vigilancia como desde su ficha (`setVigilancia`: clave
+  cifrada, `venceVigilancia` según la cuenta, mensajes ya conocidos como vistos, `aceptadoPor` = el supremo) y el Usuario SOL
+  queda en `credSire.solUser` si estaba vacío. Empresas que no están en la cuenta: error, o se crean si se marca la casilla
+  (razón social del Excel o de SUNAT; un RUC que es de otra cuenta no se toma; se registra en el dueño global). Exige
+  marcar que la cuenta autorizó el guardado y que su plan incluya la vigilancia (si no, la noche borraría las claves). Las
+  claves NO se comprueban contra SUNAT al cargar (se verifican en la primera revisión) y nunca vuelven en la respuesta ni
+  quedan en claro en disco; el Excel no se guarda. Máx. 500 filas / 5 MB. Probado: 12 + 6 comprobaciones.
 - **PDF**: usar `./pdfTexto` (adaptador de unpdf 1.x que conserva el formato de texto anterior).
 - **Next 15**: `params`, `searchParams`, `cookies()` y `headers()` son asíncronos (usar `await`).
 - **Contenedor** (Lightsail, `deploy/`): Dockerfile en dos etapas; la app corre como usuario

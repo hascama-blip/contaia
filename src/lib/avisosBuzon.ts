@@ -8,6 +8,7 @@ import type { BuzonMensaje, VigilanciaBuzon } from "./types";
 //  · Primera lectura tras activar la vigilancia: solo la ÚLTIMA que llegó; las anteriores
 //    quedan como vistas y no se envían (antes salían todas: más de 300 mensajes en una noche).
 //  · Lo que tenga más de MAX_DIAS_AVISO_BUZON días nunca se avisa (es pasado).
+//  · Revisión FORZADA por el supremo (`opc.desde`): solo se avisa lo que llegó desde el día anterior.
 
 /** Un mensaje del buzón con más días que esto ya no se avisa: solo se marca como visto. */
 export const MAX_DIAS_AVISO_BUZON = Math.max(1, Number(process.env.BUZON_ALERTA_MAX_DIAS ?? "10") || 10);
@@ -27,17 +28,39 @@ export interface SeleccionBuzon {
   avisar: BuzonMensaje[];
   /** false = es la primera lectura de esta vigilancia. */
   baseHecha: boolean;
+  /** Lo que pasa a "visto" tras esta lectura. En la revisión de cada noche = todos los nuevos. */
+  marcar: BuzonMensaje[];
 }
 
-export function elegirAvisosBuzon(mensajes: BuzonMensaje[], v: Pick<VigilanciaBuzon, "vistos" | "base" | "ultimaAlerta" | "ultimoChequeo" | "ultimoError">, ahora = Date.now()): SeleccionBuzon {
+/** Inicio del día ANTERIOR a hoy en Lima, en la misma escala que `tiempoBuzon` (las fechas del buzón son hora de Lima). */
+export function desdeAyerLima(ahora = new Date()): number {
+  const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Lima", year: "numeric", month: "2-digit", day: "2-digit" }).format(ahora).split("-").map(Number);
+  return new Date(y, m - 1, d - 1, 0, 0).getTime();
+}
+
+export function elegirAvisosBuzon(
+  mensajes: BuzonMensaje[], v: Pick<VigilanciaBuzon, "vistos" | "base" | "ultimaAlerta" | "ultimoChequeo" | "ultimoError">, ahora = Date.now(),
+  /** Revisión FORZADA por el supremo: solo se avisa lo que llegó desde este instante (el día anterior). */
+  opc: { desde?: number } = {},
+): SeleccionBuzon {
   const vistos = new Set(v.vistos ?? []);
   const nuevos = mensajes.filter((m) => m.id && !vistos.has(m.id));
   // ¿Ya hubo una primera lectura? (o la vigilancia se activó con el buzón ya consultado)
   const baseHecha = v.base === true || vistos.size > 0 || Boolean(v.ultimaAlerta) || Boolean(v.ultimoChequeo && !v.ultimoError);
   const limite = ahora - MAX_DIAS_AVISO_BUZON * 86400000;
   const recientes = nuevos.slice().sort((a, b) => tiempoBuzon(b.fecha) - tiempoBuzon(a.fecha));
+  if (opc.desde != null) {
+    // Forzada: entra al aviso solo lo de ayer y hoy. En la primera lectura, como siempre, a lo más la última.
+    const enVentana = recientes.filter((m) => { const t = tiempoBuzon(m.fecha); return t > 0 && t >= opc.desde!; });
+    const avisar = baseHecha ? enVentana : enVentana.slice(0, 1);
+    // Con la vigilancia ya en marcha, lo que llegó antes de ayer y aún se puede avisar (≤ 10 días) NO se
+    // marca visto: queda para la revisión de la noche. En la primera lectura todo queda visto, como siempre.
+    const ids = new Set(avisar.map((m) => m.id));
+    const marcar = baseHecha ? nuevos.filter((m) => { const t = tiempoBuzon(m.fecha); return ids.has(m.id) || (t > 0 && t < limite); }) : nuevos;
+    return { nuevos, avisar, baseHecha, marcar };
+  }
   const avisar = baseHecha ? recientes.filter((m) => { const t = tiempoBuzon(m.fecha); return !t || t >= limite; }) : recientes.slice(0, 1);
-  return { nuevos, avisar, baseHecha };
+  return { nuevos, avisar, baseHecha, marcar: nuevos };
 }
 
 /** Título y texto del ÚNICO aviso de la empresa. */

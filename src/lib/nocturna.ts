@@ -1,7 +1,7 @@
 import { consultarBuzon, descargarAdjuntoBuzon } from "./buzon";
 import { descifrar } from "./cifrado";
 import { enviarAlerta } from "./alertas";
-import { elegirAvisosBuzon, textoAvisoBuzon } from "./avisosBuzon";
+import { desdeAyerLima, elegirAvisosBuzon, textoAvisoBuzon } from "./avisosBuzon";
 import { proximosVencimientos } from "./cronogramaSunat";
 import { devenguePorDeclarar, nombrePeriodo } from "./planilla";
 import { ejecutarAgentesKallpa } from "./kallpaAuto";
@@ -74,7 +74,11 @@ let corriendo = false;
 type FinDeAnio = Map<string, { dueno: Usuario; empresas: string[] }>;
 
 /** Revisa el buzón de UNA empresa vigilada (mismas reglas de siempre) y devuelve qué pasó, en una frase. */
-async function revisarBuzonDe(c: Cliente, r: ResumenNocturna, finDeAnio: FinDeAnio, leer: typeof consultarBuzon = consultarBuzon): Promise<string> {
+async function revisarBuzonDe(
+  c: Cliente, r: ResumenNocturna, finDeAnio: FinDeAnio, leer: typeof consultarBuzon = consultarBuzon,
+  /** Solo en la revisión forzada: avisar lo que llegó desde este instante (el día anterior). */
+  desde?: number,
+): Promise<string> {
   const v = c.vigilancia!;
   const dueno = c.ownerId ? await getUserById(c.ownerId) : null;
   if (!dueno) return "sin cuenta dueña";
@@ -114,7 +118,7 @@ async function revisarBuzonDe(c: Cliente, r: ResumenNocturna, finDeAnio: FinDeAn
     // El buzón es un historial: lo leído se AGREGA a lo guardado de la empresa.
     await mergeBuzon(c.id, res.mensajes).catch(() => null);
     const vistos = new Set(v.vistos ?? []);
-    const sel = elegirAvisosBuzon(res.mensajes, v);
+    const sel = elegirAvisosBuzon(res.mensajes, v, Date.now(), desde != null ? { desde } : {});
     const { nuevos, avisar } = sel;
     r.mensajesNuevos += nuevos.length;
     let avisado = false;
@@ -140,11 +144,12 @@ async function revisarBuzonDe(c: Cliente, r: ResumenNocturna, finDeAnio: FinDeAn
       if (env.errores.length) r.errores.push(`${c.razonSocial}: ${env.errores.join(" · ")}`);
     }
     // Todo lo leído queda como visto (también lo pasado que no se envió).
-    for (const m of nuevos) vistos.add(m.id);
+    for (const m of sel.marcar) vistos.add(m.id);
     await patchVigilancia(c.id, {
       vistos: Array.from(vistos).slice(-500), erroresSeguidos: 0, ultimoError: undefined,
       base: true, ultimoChequeo: new Date().toISOString(), ...(avisado ? { ultimaAlerta: new Date().toISOString() } : {}),
     });
+    if (desde != null) return avisado ? `${avisar.length} notificación(es) de ayer u hoy: aviso enviado a la cuenta` : avisar.length ? `${avisar.length} de ayer u hoy, sin aviso (la cuenta no tiene canal de alertas)` : "sin notificaciones desde ayer";
     return avisado ? `${nuevos.length} notificación(es) nueva(s): aviso enviado a la cuenta` : nuevos.length ? `${nuevos.length} nueva(s), sin aviso (antiguas o sin canal de alertas)` : "sin novedades";
   } catch (e) {
     const msg = e instanceof Error ? e.message : "error";
@@ -168,6 +173,8 @@ async function avisarFinDeAnio(finDeAnio: FinDeAnio): Promise<void> {
 
 // ---- Revisión FORZADA de una cuenta (la lanza el supremo) -----------------------------------
 // Misma revisión automática del buzón, pero ahora y solo para las empresas vigiladas de una cuenta.
+// Pedido del dueño: la forzada mira DESDE EL DÍA ANTERIOR (ayer 00:00, hora de Lima) hasta el momento en
+// que se lanza: solo eso se avisa; lo anterior que aún falte avisar queda para la revisión de la noche.
 // Corre en segundo plano (un buzón tarda cerca de un minuto) y no se cruza con la tarea nocturna.
 
 export interface RevisionForzada {
@@ -195,7 +202,7 @@ export async function revisarBuzonesDeCuenta(cuentaId: string, cuenta: string, o
       for (const c of vigiladas) {
         estado.actual = c.razonSocial;
         let resultado = "";
-        try { resultado = await revisarBuzonDe(c, r, finDeAnio, opc.leer); } catch (e) { resultado = `error: ${e instanceof Error ? e.message : "desconocido"}`; }
+        try { resultado = await revisarBuzonDe(c, r, finDeAnio, opc.leer, desdeAyerLima()); } catch (e) { resultado = `error: ${e instanceof Error ? e.message : "desconocido"}`; }
         estado.empresas.push({ razonSocial: c.razonSocial, ruc: c.ruc, resultado });
         estado.hechas++;
       }
