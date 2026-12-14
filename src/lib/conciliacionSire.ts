@@ -25,9 +25,9 @@
 //           asiento no tiene esa línea (va directo a la 9x), la base es la 9x.
 // El motor de comparación es el de `cruceSire.ts`.
 
-import ExcelJS from "exceljs";
 import { parseSireCompras, parseSireVentas, cruzarLibro, esMonedaExtranjera, type CompNorm, type CruceLibro, type TipoLibro } from "./cruceSire";
 import type { MovDiario } from "./analisisCompras";
+import { cargarLibro, matrizDeHoja } from "./xlsxIO";
 import { esZipContenedor, extraerDeZip } from "./zip";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -229,29 +229,18 @@ function filasTexto(txt: string): unknown[][] {
   return lineas.map((l) => l.split(sep).map((c) => c.trim().replace(/^"|"$/g, "")));
 }
 
-async function hojasXlsx(buf: Buffer): Promise<{ hoja: string; rows: unknown[][] }[]> {
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buf as unknown as ArrayBuffer);
-  const out: { hoja: string; rows: unknown[][] }[] = [];
-  for (const ws of wb.worksheets) {
-    if (ws.state && ws.state !== "visible") continue;
-    const rows: unknown[][] = [];
-    const maxCol = ws.columnCount;
-    ws.eachRow({ includeEmpty: true }, (row) => {
-      const arr: unknown[] = [];
-      for (let c = 1; c <= maxCol; c++) {
-        let v = row.getCell(c).value as unknown;
-        if (v && typeof v === "object" && !(v instanceof Date)) {
-          const o = v as Record<string, unknown>;
-          v = "result" in o ? o.result : "text" in o ? o.text : Array.isArray(o.richText) ? (o.richText as { text: string }[]).map((t) => t.text).join("") : "";
-        }
-        arr.push(v ?? "");
-      }
-      rows.push(arr);
-    });
-    out.push({ hoja: ws.name, rows });
+// El mismo archivo se lee como Registro de Ventas y como Registro de Compras: se carga UNA sola vez.
+const hojasLeidas = new WeakMap<Buffer, Promise<{ hoja: string; rows: unknown[][] }[]>>();
+function hojasXlsx(buf: Buffer): Promise<{ hoja: string; rows: unknown[][] }[]> {
+  let p = hojasLeidas.get(buf);
+  if (!p) {
+    p = (async () => {
+      const wb = await cargarLibro(buf);
+      return wb.worksheets.filter((ws) => !ws.state || ws.state === "visible").map((ws) => ({ hoja: ws.name, rows: matrizDeHoja(ws) }));
+    })();
+    hojasLeidas.set(buf, p);
   }
-  return out;
+  return p;
 }
 
 /** Lee un archivo del SIRE (ventas RVIE o compras RCE): Excel (todas sus pestañas), TXT/CSV o ZIP de SUNAT. */

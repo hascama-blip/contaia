@@ -135,6 +135,19 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
   meses pasados → `cierreNoAplica` (solo una nota). **Informe PDF = solo resumen**
   (`conciliacionHtml.ts`, `/api/analisis-compras/conciliacion/pdf`: KPIs + cierre + resumen por
   empresa, A4 horizontal); el detalle comprobante por comprobante va en el Excel ZIP.
+  **Excel "sucio" (dic-2026; caso real: 6 archivos `RCE <empresa>.xlsx` y la pantalla se quedaba en «Conciliando…»)**: un
+  Excel con formato hasta la última fila o una celda perdida en la última columna (XFD) declara una hoja de 1,048,576 ×
+  16,384. Los lectores recorrían la hoja por ese tamaño (`eachRow({ includeEmpty: true })` + `getCell` hasta
+  `ws.columnCount`): un archivo de 9 KB tardaba 35 s en `parseLibroDiarioHojas` y uno con 3,000 filas con formato agotaba
+  la memoria (el servidor se reinicia). Ahora `src/lib/xlsxIO.ts` tiene la lectura robusta: `cargarLibro` (quita antes,
+  con `aligerarXlsx`, las celdas y filas que solo tienen formato de las hojas de más de 3 MB de XML), `matrizDeHoja` (solo
+  filas y celdas CON VALOR; fila N = índice N−1; máx. 200 columnas; corta ante un salto de más de 20,000 filas vacías) y
+  `leerFilas`. La usan `hojasXlsx` de `conciliacionSire.ts` (además guarda la lectura por archivo: Registro de Ventas y de
+  Compras comparten UNA carga) y `parseHoja` de `analisisCompras.ts`. La ruta ya no busca un Libro Diario en un archivo que
+  es Registro de Compras ni cuando se concilia solo ventas. Un archivo por empresa cuya hoja se llama "Hoja1" y no trae el
+  nombre en A1 toma como empresa el nombre del archivo (sin "RCE "/"RVIE "). Probado: lectura anterior = nueva en 15
+  comparaciones; 6 archivos sucios por la ruta = 1.1 s. ⚠️ Regla: ningún lector de Excel debe recorrer `ws.rowCount ×
+  ws.columnCount`; usar `matrizDeHoja` o `eachRow`/`eachCell` sin `includeEmpty`.
 - **Empresas de SIMULACIÓN** (`src/lib/demo.ts`, `demoRutas.ts`, panel `DemoSupremo.tsx` en Supremo,
   `/api/demo`): 4 empresas ficticias (RUC 20 sana, RUC 20 con riesgos, RUC 10 con negocio, RUC 10
   sin negocio) con datos en todos los módulos (SUNAT, SIRE resumen/detalle/estado, buzón, DJ mensual
