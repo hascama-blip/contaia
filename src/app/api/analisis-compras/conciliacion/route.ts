@@ -56,21 +56,30 @@ export async function POST(req: NextRequest) {
       const k = claveEmpresa(nombre) || hoja;
       return empresas.get(k) ?? empresas.set(k, { empresa: nombre, ruc: "", ventas: [], compras: [], diario: [], hojaVentas: false, hojaCompras: false, titulo: { ventas: "", compras: "" } }).get(k)!;
     };
+    // Un archivo por empresa sin el nombre en A1 (la pestaña se llama "Hoja1"): la empresa es el nombre del archivo,
+    // para que varios archivos así no se junten en una sola empresa.
+    const nombreDe = (h: { empresa: string; hoja: string }, f: File) => {
+      if (h.empresa && h.empresa !== h.hoja) return h.empresa;
+      if (!/^(hoja|sheet|libro|book)\s*\d*$/i.test(h.hoja.trim())) return h.empresa || h.hoja;
+      return f.name.replace(/\.[^.]+$/, "").replace(/^(rce|rvie|rc|rv|registro\s+de\s+(compras|ventas))\b[\s_-]*/i, "").trim() || h.empresa || h.hoja;
+    };
     for (const f of contables) {
       const buf = Buffer.from(await f.arrayBuffer());
       for (const h of await parseRegistroVentasHojas(buf, true)) {
-        const e = emp(h.empresa, h.hoja);
+        const e = emp(nombreDe(h, f), h.hoja);
         e.ventas.push(...h.comprobantes); e.hojaVentas = true;
         if (!e.ruc) e.ruc = h.ruc;
         if (!e.titulo.ventas) e.titulo.ventas = h.periodoTitulo ?? "";
       }
-      for (const h of await parseRegistroComprasHojas(buf)) {
-        const e = emp(h.empresa, h.hoja);
+      const hojasCompras = await parseRegistroComprasHojas(buf);
+      for (const h of hojasCompras) {
+        const e = emp(nombreDe(h, f), h.hoja);
         e.compras.push(...h.comprobantes); e.hojaCompras = true;
         if (!e.ruc) e.ruc = h.ruc;
         if (!e.titulo.compras) e.titulo.compras = h.periodoTitulo ?? "";
       }
-      for (const h of await parseLibroDiarioHojas(buf)) emp(h.empresa, h.hoja).diario.push(...h.movimientos);
+      // El Libro Diario solo sirve para compras y solo si el archivo no es ya un Registro de Compras.
+      if (soloLibro !== "ventas" && !hojasCompras.length) for (const h of await parseLibroDiarioHojas(buf)) emp(nombreDe(h, f), h.hoja).diario.push(...h.movimientos);
     }
     if (!empresas.size) return NextResponse.json({ error: "No se reconoció el archivo contable (Registro de Ventas con columnas Documento, Afecto, IGV, Total…; Registro de Compras con Comprob., Proveedor, Total…; o Libro Diario)." }, { status: 422 });
     // Fechas contables de una empresa en un libro, y periodo de todo el archivo (para las pestañas vacías).

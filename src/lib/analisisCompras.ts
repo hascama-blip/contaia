@@ -1,4 +1,5 @@
 import ExcelJS from "exceljs";
+import { cargarLibro } from "./xlsxIO";
 
 // ============================================================
 //  Análisis de Compras / Gastos para RTP (a partir del Libro Diario)
@@ -177,8 +178,7 @@ function aFecha(v: any): string {
  *  toman las LÍNEAS DE DETALLE: una línea real tiene exactamente uno de
  *  Debe/Haber (la cabecera trae ambos en 0; el pie de totales trae ambos > 0). */
 export async function parseLibroDiario(buf: Buffer): Promise<{ empresa: string; movimientos: MovDiario[]; asientos: number }> {
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buf as any);
+  const wb = await cargarLibro(buf);
   const ws = wb.worksheets[0];
   if (!ws) return { empresa: "", movimientos: [], asientos: 0 };
   return parseHoja(ws);
@@ -188,8 +188,7 @@ export async function parseLibroDiario(buf: Buffer): Promise<{ empresa: string; 
  *  empresa distinta (p. ej. "EGRESOS EMPRESAS OCT": una pestaña por empresa del
  *  grupo, todas del mismo mes). Omite las pestañas sin movimientos. */
 export async function parseLibroDiarioHojas(buf: Buffer): Promise<{ hoja: string; empresa: string; movimientos: MovDiario[]; asientos: number }[]> {
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buf as any);
+  const wb = await cargarLibro(buf);
   const out: { hoja: string; empresa: string; movimientos: MovDiario[]; asientos: number }[] = [];
   for (const ws of wb.worksheets) {
     if (ws.state && ws.state !== "visible") continue; // pestañas ocultas: no
@@ -209,19 +208,21 @@ function parseHoja(ws: ExcelJS.Worksheet): { empresa: string; movimientos: MovDi
   // Ubica la fila de encabezado (contiene "Cuenta" y "Debe"/"Haber").
   let headerRow = -1;
   const idx: Record<string, number> = {};
+  // Solo se miran las celdas CON VALOR: un Excel con formato hasta la última columna (XFD) o hasta la última
+  // fila hacía que recorrer la hoja por su tamaño declarado tardara minutos (y agotara la memoria).
   for (let r = 1; r <= Math.min(ws.rowCount, 15); r++) {
-    const row = ws.getRow(r);
     const heads: Record<number, string> = {};
     let tieneCuenta = false, tieneImporte = false;
-    for (let c = 1; c <= ws.columnCount; c++) {
-      const h = norm(celValor(row.getCell(c)));
+    ws.getRow(r).eachCell({ includeEmpty: false }, (cell, c) => {
+      if (c > 200) return;
+      const h = norm(celValor(cell));
       heads[c] = h;
       if (h.includes("cuenta")) tieneCuenta = true;
       if (h.includes("debe") || h.includes("haber")) tieneImporte = true;
-    }
+    });
     if (tieneCuenta && tieneImporte) {
       headerRow = r;
-      for (let c = 1; c <= ws.columnCount; c++) {
+      for (const c of Object.keys(heads).map(Number).sort((a, b) => a - b)) {
         const h = heads[c];
         if (!h) continue;
         if (h.includes("fec") && h.includes("doc")) idx.fecDoc = c;
@@ -242,18 +243,18 @@ function parseHoja(ws: ExcelJS.Worksheet): { empresa: string; movimientos: MovDi
 
   const movimientos: MovDiario[] = [];
   let asientos = 0;
-  for (let r = headerRow + 1; r <= ws.rowCount; r++) {
-    const row = ws.getRow(r);
+  ws.eachRow({ includeEmpty: false }, (row, r) => {
+    if (r <= headerRow) return;
     const cuenta = aTexto(celValor(row.getCell(idx.cuenta))).replace(/\s/g, "");
     const documento = idx.documento ? aTexto(celValor(row.getCell(idx.documento))) : "";
     // Pie de asiento: "Comprobante => 04 000N ..." → cuenta un asiento.
-    if (/^comprobante/i.test(documento)) { asientos++; continue; }
-    if (!/^\d+$/.test(cuenta)) continue; // no es cuenta contable
+    if (/^comprobante/i.test(documento)) { asientos++; return; }
+    if (!/^\d+$/.test(cuenta)) return; // no es cuenta contable
     const debe = idx.debe ? aNumero(celValor(row.getCell(idx.debe))) : 0;
     const haber = idx.haber ? aNumero(celValor(row.getCell(idx.haber))) : 0;
     // Línea de movimiento REAL = exactamente uno de Debe/Haber. Descarta
     // cabeceras de asiento (ambos 0) y filas de totales (ambos > 0).
-    if ((debe > 0) === (haber > 0)) continue;
+    if ((debe > 0) === (haber > 0)) return;
     movimientos.push({
       sec: idx.sec ? aTexto(celValor(row.getCell(idx.sec))) : "",
       cuenta,
@@ -266,7 +267,7 @@ function parseHoja(ws: ExcelJS.Worksheet): { empresa: string; movimientos: MovDi
       debe,
       haber,
     });
-  }
+  });
   return { empresa, movimientos, asientos };
 }
 

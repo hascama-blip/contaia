@@ -2,25 +2,72 @@
 //  Lectura y escritura de Excel (.xlsx) con exceljs — para el cruce SIRE/contable
 // ============================================================
 import ExcelJS from "exceljs";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type { CruceLibro, FilaCruce, ResultadoCruce, EstadoFila } from "./cruceSire";
 import { esMonedaExtranjera, TOLERANCIA_TC } from "./cruceSire";
 
+// ---- Lectura robusta ----------------------------------------------------------
+// Un Excel "sucio" es muy común: formato aplicado hasta la última fila (1,048,576) o una celda perdida en la
+// última columna (XFD). Recorrer la hoja por su tamaño declarado (rowCount × columnCount) tarda minutos y
+// agota la memoria del servidor; por eso SOLO se recorren las filas y celdas que tienen valor.
+const MAX_COLS_HOJA = 200;      // ningún libro contable ni del SIRE pasa de ~100 columnas
+const MAX_SALTO_FILAS = 20000;  // una fila con valor tras un vacío mayor es basura suelta: ahí termina la hoja
+const XML_GRANDE = 3 * 1024 * 1024;
+
+/** Quita del XML de las hojas MUY grandes las celdas y filas que solo tienen formato (sin valor): es lo que hace
+ *  pesada la carga. No cambia ningún dato. Si algo falla, devuelve el archivo tal cual. */
+export function aligerarXlsx(buf: Buffer): Buffer {
+  try {
+    if (buf.length < 200 * 1024) return buf;
+    const zip = unzipSync(new Uint8Array(buf));
+    let cambio = false;
+    for (const nombre of Object.keys(zip)) {
+      if (!/^xl\/worksheets\/[^/]+\.xml$/.test(nombre) || zip[nombre].length < XML_GRANDE) continue;
+      const xml = strFromU8(zip[nombre]);
+      const limpio = xml.replace(/<c\b[^>]*\/>/g, "").replace(/<row\b[^>]*\/>/g, "").replace(/<row\b[^>]*>\s*<\/row>/g, "");
+      if (limpio.length !== xml.length) { zip[nombre] = strToU8(limpio); cambio = true; }
+    }
+    return cambio ? Buffer.from(zipSync(zip, { level: 1 })) : buf;
+  } catch { return buf; }
+}
+
+/** Carga un libro .xlsx (aligerando antes las hojas con formato sobrante). */
+export async function cargarLibro(buf: Buffer): Promise<ExcelJS.Workbook> {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(aligerarXlsx(buf) as unknown as ArrayBuffer);
+  return wb;
+}
+
+/** Matriz de una hoja (fila N de Excel = índice N−1), recorriendo solo lo que tiene valor. Todas las filas
+ *  quedan del mismo ancho (el de la última columna usada). */
+export function matrizDeHoja(ws: ExcelJS.Worksheet): unknown[][] {
+  const rows: unknown[][] = [];
+  let ancho = 0, fin = false;
+  ws.eachRow({ includeEmpty: false }, (row, n) => {
+    if (fin) return;
+    const arr: unknown[] = [];
+    row.eachCell({ includeEmpty: false }, (cell, c) => {
+      if (c > MAX_COLS_HOJA) return;
+      const v = cellVal(cell);
+      if (v == null || (typeof v === "string" && !v.trim())) return;
+      while (arr.length < c - 1) arr.push("");
+      arr[c - 1] = v;
+    });
+    if (!arr.length) return;
+    if (n - rows.length > MAX_SALTO_FILAS) { fin = true; return; }
+    while (rows.length < n - 1) rows.push([]);
+    rows[n - 1] = arr;
+    if (arr.length > ancho) ancho = arr.length;
+  });
+  for (const r of rows) while (r.length < ancho) r.push("");
+  return rows;
+}
+
 /** Lee la primera hoja de un .xlsx a una matriz de filas (fila 0 = encabezados). */
 export async function leerFilas(buf: Buffer): Promise<unknown[][]> {
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buf as unknown as ArrayBuffer);
+  const wb = await cargarLibro(buf);
   const ws = wb.worksheets[0];
-  if (!ws) return [];
-  const maxCol = ws.columnCount;
-  const rows: unknown[][] = [];
-  ws.eachRow({ includeEmpty: true }, (row) => {
-    const arr: unknown[] = [];
-    for (let c = 1; c <= maxCol; c++) {
-      arr.push(cellVal(row.getCell(c)));
-    }
-    rows.push(arr);
-  });
-  return rows;
+  return ws ? matrizDeHoja(ws) : [];
 }
 
 function cellVal(cell: ExcelJS.Cell): unknown {
