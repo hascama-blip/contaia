@@ -25,7 +25,7 @@
 //           asiento no tiene esa línea (va directo a la 9x), la base es la 9x.
 // El motor de comparación es el de `cruceSire.ts`.
 
-import { parseSireCompras, parseSireVentas, cruzarLibro, esMonedaExtranjera, type CompNorm, type CruceLibro, type TipoLibro } from "./cruceSire";
+import { parseSireCompras, parseSireVentas, cruzarLibro, type CompNorm, type CruceLibro, type TipoLibro } from "./cruceSire";
 import type { MovDiario } from "./analisisCompras";
 import { cargarLibro, matrizDeHoja } from "./xlsxIO";
 import { esZipContenedor, extraerDeZip } from "./zip";
@@ -287,14 +287,10 @@ function sireDesdeFilas(filas: unknown[][], id: string, nombre: string): SireLei
     const libro: TipoLibro = h.some((x) => x === "bi gravada") && !h.some((x) => x.startsWith("bi gravado")) ? "ventas" : "compras";
     const s = libro === "ventas" ? parseSireVentas(rows) : parseSireCompras(rows);
     if (!s.comprobantes.length) return `"${p.nombre}": sin comprobantes.`;
-    // Moneda extranjera: se lleva a soles con su tipo de cambio (el Diario está en S/).
+    // Moneda extranjera: NO se convierte. El SIRE ya entrega la base, el IGV y el total EN SOLES (las columnas
+    // Moneda y Tipo Cambio son informativas); multiplicarlos otra vez por el tipo de cambio inflaba el monto
+    // (corrección pedida por el dueño, dic-2026).
     for (const c of s.comprobantes) {
-      if (esMonedaExtranjera(c.moneda) && c.tipoCambio > 0) {
-        c.baseGravada = r2(c.baseGravada * c.tipoCambio);
-        c.igv = r2(c.igv * c.tipoCambio);
-        c.noGravado = r2(c.noGravado * c.tipoCambio);
-        c.total = r2(c.total * c.tipoCambio);
-      }
       // Ventas: tipo + serie + número. Compras: serie + número + RUC (el Diario usa prefijos propios: FT, RC…).
       c.clave = libro === "ventas" ? claveVenta(c.tipoDoc, c.serie, c.numero) : `${c.serie}|${c.numero}|${c.rucContraparte}`;
     }
