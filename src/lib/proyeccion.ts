@@ -8,6 +8,7 @@
 // (por tipo de comprobante, principales clientes y proveedores) y el cuadre
 // resumen vs detalle. El crédito a favor de la DJ anterior se ingresa a mano.
 
+import { estadoDetalle } from "./sireDetalleEstado";
 import type { Cliente, SireBloque, SireResumen, PlaneamientoEntradas } from "./types";
 import type { CompNorm } from "./cruceSire";
 import { sireDesdeDetalle } from "./conciliacionSire";
@@ -137,6 +138,9 @@ export function armarProyeccion(
   const leer = (tipo: "ventas" | "compras"): AnalisisDetalle | null => {
     const b = c.sireDetalle?.[`${tipo}-${periodo}`];
     if (!b) return null;
+    // Detalle guardado antes del cierre de un mes ya cerrado: le faltan comprobantes.
+    const est = estadoDetalle(periodo, b.at);
+    if (est.parcial && !est.enCurso) avisos.push(`SIRE de ${tipo}: ${est.aviso}`);
     if (!b.filas?.length) return analizarDetalle([], b.at); // extraído sin movimiento
     const s = sireDesdeDetalle(b, `${tipo}-${periodo}`, `Detalle SIRE ${tipo}`);
     if (typeof s === "string") { avisos.push(`No se pudo leer el Detalle SIRE de ${tipo}: vuelve a extraerlo.`); return null; }

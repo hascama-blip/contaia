@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
     : [];
   // Empresas de las pestañas sin SIRE todavía: van al resumen para que no falte ninguna.
   const faltantes: { empresa: string; ruc: string; libro: string; periodo: string; motivo: string; comprobantes: number; total: number }[] = Array.isArray(body?.faltantes)
-    ? body.faltantes.slice(0, 80).map((f: any) => ({ empresa: String(f?.empresa ?? "").slice(0, 120), ruc: String(f?.ruc ?? "").replace(/\D/g, "").slice(0, 11), libro: f?.libro === "compras" ? "compras" : "ventas", periodo: String(f?.periodo ?? "").replace(/\D/g, "").slice(0, 6), motivo: f?.motivo === "sin-cliente" ? "sin-cliente" : "sin-detalle", comprobantes: Number(f?.comprobantes) || 0, total: Number(f?.total) || 0 }))
+    ? body.faltantes.slice(0, 80).map((f: any) => ({ empresa: String(f?.empresa ?? "").slice(0, 120), ruc: String(f?.ruc ?? "").replace(/\D/g, "").slice(0, 11), libro: f?.libro === "compras" ? "compras" : "ventas", periodo: String(f?.periodo ?? "").replace(/\D/g, "").slice(0, 6), motivo: f?.motivo === "sin-cliente" ? "sin-cliente" : f?.motivo === "detalle-parcial" ? "detalle-parcial" : "sin-detalle", comprobantes: Number(f?.comprobantes) || 0, total: Number(f?.total) || 0 }))
     : [];
   if (!empresas.length) return NextResponse.json({ error: "No hay conciliaciones que exportar." }, { status: 400 });
 
@@ -95,7 +95,7 @@ export async function POST(req: NextRequest) {
     const row = ws.addRow({
       empresa: f.empresa, ruc: f.ruc, libro: f.libro === "compras" ? "Compras" : "Ventas", periodo: f.periodo,
       nCont: f.comprobantes, tCont: f.total,
-      situacion: f.motivo === "sin-cliente" ? "SIN CONCILIAR: la empresa no está en Clientes" : "SIN CONCILIAR: falta descargar el Detalle SIRE",
+      situacion: f.motivo === "sin-cliente" ? "SIN CONCILIAR: la empresa no está en Clientes" : f.motivo === "detalle-parcial" ? "SIN CONCILIAR: el Detalle SIRE se guardó antes del cierre del mes (incompleto); volver a extraerlo" : "SIN CONCILIAR: falta descargar el Detalle SIRE",
     });
     row.getCell("tCont").numFmt = "#,##0.00";
     row.eachCell({ includeEmpty: true }, (c) => { c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } }; });

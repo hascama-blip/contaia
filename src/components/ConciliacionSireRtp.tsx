@@ -280,7 +280,12 @@ export default function ConciliacionSireRtp({ libro = "ventas" }: { libro?: "ven
             <div key={i} className="flex flex-wrap items-center gap-2 border-t border-slate-200 py-1.5 first:border-0">
               <span className="min-w-[14rem] font-semibold text-slate-700">{f.empresa}</span>
               <span className="text-slate-400">{f.ruc && `RUC ${f.ruc} · `}{f.libro}</span>
-              {f.motivo === "sin-detalle" ? (
+              {f.motivo === "detalle-parcial" ? (
+                <a className="font-semibold text-red-700 hover:underline" target="_blank" rel="noopener"
+                  href={`/herramientas/detalle-sire?cliente=${f.clienteId}&tab=${f.libro}&periodo=${f.periodo}`}>
+                  SIRE incompleto: se guardó el {f.guardado}, antes del cierre del mes. Volver a extraerlo ({f.libro === "ventas" ? "RVIE" : "RCE"} {f.periodo}) →
+                </a>
+              ) : f.motivo === "sin-detalle" ? (
                 <a className="font-semibold text-brand-600 hover:underline" target="_blank" rel="noopener"
                   href={`/herramientas/detalle-sire?cliente=${f.clienteId}&tab=${f.libro}&periodo=${f.periodo}`}>
                   Descargar en Detalle SIRE ({f.libro === "ventas" ? "RVIE" : "RCE"} {f.periodo}) →
@@ -355,7 +360,7 @@ export default function ConciliacionSireRtp({ libro = "ventas" }: { libro?: "ven
                   <td className="px-2 py-1.5 text-right">—</td>
                   <td className="px-2 py-1.5 text-right tabular-nums">{soles(f.total)}<div className="text-[10px] text-slate-400">{f.comprobantes} comprob.</div></td>
                   <td className="px-2 py-1.5 text-right">—</td><td /><td /><td /><td /><td />{hayAnteriores && <td />}
-                  <td className="px-2 py-1.5"><span className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">{f.motivo === "sin-detalle" ? "Falta descargar el SIRE" : "No está en Clientes"}</span></td>
+                  <td className="px-2 py-1.5"><span className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">{f.motivo === "detalle-parcial" ? "SIRE incompleto: volver a extraer" : f.motivo === "sin-detalle" ? "Falta descargar el SIRE" : "No está en Clientes"}</span></td>
                 </tr>
               ))}
             </tbody>

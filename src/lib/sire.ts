@@ -293,7 +293,7 @@ async function esperarArchivo(
   descargarSiempre = false,
   // Opcional: recibe metadatos del ticket (codProceso, codTipoArchivoReporte,
   // numTicket, nº comprobantes) para la descarga (servicio 5.17 del manual).
-  outMeta?: { codProceso?: string; codTipo?: string; numTicket?: string; comprobantes?: number },
+  outMeta?: { codProceso?: string; codTipo?: string; numTicket?: string; comprobantes?: number; nombres?: string[] },
   // true: si al agotar el tiempo SUNAT sigue "En proceso", devuelve PENDIENTE
   // (para que el front reintente) en vez de lanzar error.
   permitirPendiente = false
@@ -354,6 +354,8 @@ async function esperarArchivo(
         outMeta.codTipo = String(archRep?.codTipoAchivoReporte ?? archRep?.codTipoArchivoReporte ?? "");
         outMeta.numTicket = ticket;
         outMeta.comprobantes = comprobantes;
+        // Todos los archivos del ticket (un reporte grande puede venir en varios).
+        outMeta.nombres = (Array.isArray(reg?.archivoReporte) ? reg.archivoReporte : []).map((a: any) => String(a?.nomArchivoReporte ?? "")).filter(Boolean);
       }
       diag.pasos.push({
         paso: `estado-${etiqueta}`,
@@ -371,7 +373,11 @@ async function esperarArchivo(
       if (nombre) return String(nombre);
       throw new Error(`${etiqueta}: proceso terminado pero sin nombre de archivo`);
     }
-    if (nombre) {
+    // Hay nombre de archivo pero el proceso no figura como terminado. Si SUNAT dice expresamente que SIGUE
+    // en proceso, se espera: bajar el archivo ahora puede traerlo a medio generar (detalle incompleto).
+    // Solo se baja ya cuando SUNAT no informa ningún estado.
+    const sigueEnProceso = /^0[1-5]$/.test(estado) || /proceso|pendiente|cargad|generando|recib/i.test(desc);
+    if (nombre && !sigueEnProceso) {
       diag.pasos.push({
         paso: `estado-${etiqueta}`,
         url,
@@ -442,13 +448,34 @@ async function descargarReporte(
   return texto;
 }
 
+/** Une varias partes de un mismo reporte (mismo encabezado): el encabezado va una sola vez. */
+export function unirPartes(partes: string[]): string {
+  const validas = partes.filter((t) => t && t.trim());
+  if (validas.length <= 1) return validas[0] ?? "";
+  const cab = validas[0].split(/\r?\n/).find((l) => l.trim()) ?? "";
+  const out = [validas[0].replace(/\s+$/, "")];
+  for (const t of validas.slice(1)) {
+    const lineas = t.split(/\r?\n/);
+    const i = lineas.findIndex((l) => l.trim());
+    // Si la parte repite el encabezado, se quita.
+    if (i >= 0 && cab && lineas[i].trim() === cab.trim()) lineas.splice(0, i + 1);
+    out.push(lineas.join("\n").replace(/\s+$/, ""));
+  }
+  return out.filter(Boolean).join("\n");
+}
+
 function descomprimirSiHaceFalta(buf: Buffer): string {
   // ZIP empieza con "PK" (0x50 0x4B).
   if (buf[0] === 0x50 && buf[1] === 0x4b) {
     try {
       const files = descomprimirSeguro(buf);
-      const primero = Object.values(files)[0];
-      return primero ? strFromU8(primero) : "";
+      const nombres = Object.keys(files).sort();
+      if (!nombres.length) return "";
+      // Un reporte grande puede venir partido en varios archivos dentro del ZIP: se unen todos
+      // (antes solo se leía el primero y el detalle salía incompleto).
+      const textos = nombres.filter((n) => /\.(txt|csv)$/i.test(n));
+      const usar = textos.length ? textos : [nombres[0]];
+      return unirPartes(usar.map((n) => strFromU8(files[n])));
     } catch {
       return "";
     }
@@ -937,6 +964,8 @@ export interface SireDetalleBloque {
   columnas: string[];
   filas: string[][];
   comprobantes: number;
+  /** Comprobantes que SUNAT informó en el ticket (0 = no lo informó). Sirve para detectar un archivo incompleto. */
+  informados?: number;
 }
 export interface SireDetalleResultado {
   periodo: string;
@@ -957,7 +986,7 @@ async function exportarPropuesta(
   codLibro: string,
   etiqueta: string,
   diag: SireDiag,
-  opts: { seguirEn4xx?: boolean } = {}
+  opts: { seguirEn4xx?: boolean; info?: { informados?: number; archivos?: number } } = {}
 ): Promise<string | null> {
   const candidatos = Array.isArray(pathTemplate) ? pathTemplate : [pathTemplate];
   // "Sin información" de SUNAT. En las consultas con rutas por calibrar solo vale su código
@@ -1009,12 +1038,21 @@ async function exportarPropuesta(
     // Baja el archivo por un ticket asíncrono (esperar → descargar). La propuesta
     // vacía (cntCPInformados=0) se trata como periodo sin movimiento (no error).
     const bajarPorTicket = async (ticket: string): Promise<string> => {
-      const meta: { codProceso?: string; codTipo?: string; numTicket?: string; comprobantes?: number } = {};
+      const meta: { codProceso?: string; codTipo?: string; numTicket?: string; comprobantes?: number; nombres?: string[] } = {};
       const nombre = await esperarArchivo(cfg, token, periodo, ticket, etiqueta, diag, true, meta, true);
       if (nombre === VACIO) return "";
       if (nombre === PENDIENTE) return PENDIENTE; // SUNAT sigue generando → el front reintenta
+      if (opts.info) opts.info.informados = meta.comprobantes ?? 0;
       try {
-        return await descargarPropuesta(cfg, token, periodo, nombre, codLibro, meta, etiqueta, diag);
+        const primero = await descargarPropuesta(cfg, token, periodo, nombre, codLibro, meta, etiqueta, diag);
+        // Reporte partido en varios archivos: se bajan todos y se unen.
+        const otros = (meta.nombres ?? []).filter((n) => n && n !== nombre);
+        if (!otros.length) return primero;
+        diag.pasos.push({ paso: `propuesta-${etiqueta}`, ok: true, respuesta: `SUNAT entregó el reporte en ${otros.length + 1} archivos: se descargan y se unen.` });
+        const partes = [primero];
+        for (const n of otros) partes.push(await descargarPropuesta(cfg, token, periodo, n, codLibro, meta, etiqueta, diag));
+        if (opts.info) opts.info.archivos = partes.length;
+        return unirPartes(partes);
       } catch (e) {
         if ((meta.comprobantes ?? 0) === 0) {
           diag.pasos.push({ paso: `propuesta-${etiqueta}`, ok: true, respuesta: "Periodo sin comprobantes (cntCPInformados=0): no hay archivo de propuesta que descargar." });
@@ -1173,8 +1211,9 @@ export async function consultarDetalleSire(
 
   const incluirVentas = params.incluirVentas !== false;
   const incluirCompras = params.incluirCompras !== false;
+  const infoV: { informados?: number; archivos?: number } = {}, infoC: { informados?: number; archivos?: number } = {};
   const tV = incluirVentas
-    ? await exportarPropuesta(cfg, token, periodo, cfg.propuestaVentasPath, cfg.codLibroVentas, "ventas", diag)
+    ? await exportarPropuesta(cfg, token, periodo, cfg.propuestaVentasPath, cfg.codLibroVentas, "ventas", diag, { info: infoV })
     : undefined;
   // RCE (compras): el verbo del endpoint varía según la versión del manual;
   // probamos las variantes conocidas hasta que una responda.
@@ -1183,7 +1222,7 @@ export async function consultarDetalleSire(
     "/rce/propuesta/web/propuesta/{periodo}/exportacioncomprobantepropuesta?codTipoArchivo=0&codOrigenEnvio=1",
   ].filter((v, i, a) => a.indexOf(v) === i);
   const tC = incluirCompras
-    ? await exportarPropuesta(cfg, token, periodo, comprasCandidatos, cfg.codLibroCompras, "compras", diag)
+    ? await exportarPropuesta(cfg, token, periodo, comprasCandidatos, cfg.codLibroCompras, "compras", diag, { info: infoC })
     : undefined;
 
   if (params.diagnostico) return { periodo, diag };
@@ -1206,8 +1245,8 @@ export async function consultarDetalleSire(
   }
   return {
     periodo,
-    ventas: tV != null ? parseDetalle(tV) : undefined,
-    compras: tC != null ? parseDetalle(tC) : undefined,
+    ventas: tV != null ? { ...parseDetalle(tV), informados: infoV.informados || undefined } : undefined,
+    compras: tC != null ? { ...parseDetalle(tC), informados: infoC.informados || undefined } : undefined,
     diag,
   };
 }

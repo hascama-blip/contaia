@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getClienteAutorizado } from "@/lib/auth";
 import { consultarDetalleSire, consultarNoIncluidosSire } from "@/lib/sire";
 import { setSireDetalleCache, setSireDetalleNoIncluidos, VERSION_NO_INCLUIDOS } from "@/lib/db";
+import { estadoDetalle } from "@/lib/sireDetalleEstado";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -72,19 +73,27 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
 
   // CACHÉ: si ya se extrajo este cliente+periodo+tipo y no se pide refrescar,
   // se devuelve lo guardado (sin reconsultar SUNAT → evita el 429).
-  if (!body.diagnostico && !refrescar) {
-    const cache = cliente.sireDetalle?.[`${tipo}-${periodo}`];
-    if (cache) {
-      const bloque = { columnas: cache.columnas, filas: cache.filas, comprobantes: cache.comprobantes, noIncluidos: cache.noIncluidos?.v === VERSION_NO_INCLUIDOS ? cache.noIncluidos : undefined };
-      return NextResponse.json({
-        periodo,
-        ventas: tipo === "ventas" ? bloque : undefined,
-        compras: tipo === "compras" ? bloque : undefined,
-        desdeCache: true,
-        cacheAt: cache.at,
-      });
-    }
-  }
+  // EXCEPCIÓN: un detalle guardado ANTES de que cerrara el periodo es parcial (le faltan los comprobantes
+  // posteriores). Si llegan los accesos SOL se vuelve a extraer solo; si no, se entrega lo guardado pero
+  // marcado como incompleto para que la pantalla lo diga con claridad.
+  const tieneClave = typeof body.solPass === "string" && body.solPass.length > 0;
+  const cache = cliente.sireDetalle?.[`${tipo}-${periodo}`];
+  const estado = cache ? estadoDetalle(periodo, cache.at) : null;
+  const delCache = () => {
+    const bloque = { columnas: cache!.columnas, filas: cache!.filas, comprobantes: cache!.comprobantes, informados: cache!.informados, noIncluidos: cache!.noIncluidos?.v === VERSION_NO_INCLUIDOS ? cache!.noIncluidos : undefined };
+    return {
+      periodo,
+      ventas: tipo === "ventas" ? bloque : undefined,
+      compras: tipo === "compras" ? bloque : undefined,
+      desdeCache: true,
+      cacheAt: cache!.at,
+      parcial: estado?.parcial === true, enCurso: estado?.enCurso === true, avisoParcial: estado?.aviso || undefined,
+    };
+  };
+  // Mes en curso: lo extraído en las últimas 6 horas se reutiliza (no vale la pena reconsultar SUNAT).
+  const reciente = Boolean(cache && Date.now() - new Date(cache.at).getTime() < 6 * 3600_000);
+  const actualizarSolo = Boolean(cache && estado?.parcial && tieneClave && !(estado.enCurso && reciente));
+  if (!body.diagnostico && !refrescar && cache && !actualizarSolo) return NextResponse.json(delCache());
 
   try {
     const r = await consultarDetalleSire({
@@ -108,8 +117,16 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     const bloque = tipo === "ventas" ? r.ventas : r.compras;
     if (bloque) await setSireDetalleCache(cliente.id, tipo, periodo, bloque);
     // En modo normal NO se devuelve la traza (diag): solo los datos.
-    return NextResponse.json({ periodo: r.periodo, ventas: r.ventas, compras: r.compras });
+    const ahora = estadoDetalle(periodo, new Date().toISOString());
+    return NextResponse.json({
+      periodo: r.periodo, ventas: r.ventas, compras: r.compras,
+      enCurso: ahora.enCurso, parcial: ahora.parcial, avisoParcial: ahora.aviso || undefined,
+      // Reemplazó a un detalle guardado antes del cierre del mes: se informa cuánto traía.
+      reemplazo: actualizarSolo && cache ? { guardado: cache.at, comprobantes: cache.comprobantes } : undefined,
+    });
   } catch (err: any) {
+    // No se pudo actualizar solo el detalle parcial: se entrega lo guardado, marcado como incompleto.
+    if (actualizarSolo && cache) return NextResponse.json({ ...delCache(), errorActualizar: err?.message ?? "No se pudo volver a extraer de SUNAT." });
     return NextResponse.json({ error: err?.message ?? "Error consultando el detalle SIRE" }, { status: 400 });
   }
 }

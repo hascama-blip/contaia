@@ -54,7 +54,7 @@ export function informeConciliacionHtml(empresas: ConciliacionEmpresa[], cierre:
   }).join("") + faltantes.map((f) => `<tr style="color:#64748b"><td><strong>${esc(f.empresa)}</strong><div class="mut">RUC ${esc(f.ruc)}${empresas.some((x) => x.libro === "compras") ? ` · ${esc(f.libro)}` : ""}</div></td>
       <td class="num">—</td><td class="num">${soles(n(f.total))}<div class="mut">${n(f.comprobantes)} comprob.</div></td><td class="num">—</td>
       <td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td>${hayAnt ? `<td class="num">—</td>` : ""}
-      <td><span class="tag" style="background:#64748b">${f.motivo === "sin-cliente" ? "No está en Clientes" : "Falta descargar el SIRE"}</span></td></tr>`).join("");
+      <td><span class="tag" style="background:#64748b">${f.motivo === "sin-cliente" ? "No está en Clientes" : f.motivo === "detalle-parcial" ? "SIRE incompleto: volver a extraer" : "Falta descargar el SIRE"}</span></td></tr>`).join("");
 
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"/><style>
   * { box-sizing: border-box; } body { font-family: "Segoe UI", Arial, sans-serif; color: #1e293b; font-size: 10.5px; margin: 0; }

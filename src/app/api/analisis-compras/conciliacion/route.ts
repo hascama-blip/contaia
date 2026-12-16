@@ -7,6 +7,7 @@ import { leerSire, conciliar, parseRegistroVentasHojas, parseRegistroComprasHoja
 import type { CompNorm, TipoLibro } from "@/lib/cruceSire";
 import { analisisCierre, cierreAplica, type CierrePeriodo } from "@/lib/cronogramaSunat";
 import { hoyLima } from "@/lib/fechas";
+import { estadoDetalle } from "@/lib/sireDetalleEstado";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -111,7 +112,7 @@ export async function POST(req: NextRequest) {
     const resultados: ConciliacionEmpresa[] = [];
     const sinSire: string[] = [];
     // Empresas sin SIRE: no están en Clientes o aún no se descargó su Detalle SIRE del periodo.
-    const faltantes: { empresa: string; ruc: string; libro: TipoLibro; periodo: string; motivo: "sin-cliente" | "sin-detalle"; clienteId?: string; comprobantes: number; total: number }[] = [];
+    const faltantes: { empresa: string; ruc: string; libro: TipoLibro; periodo: string; motivo: "sin-cliente" | "sin-detalle" | "detalle-parcial"; clienteId?: string; comprobantes: number; total: number; guardado?: string }[] = [];
     let periodoUsado = periodoPedido;
     for (const [k, e] of empresas.entries()) {
       for (const libro of (["ventas", "compras"] as TipoLibro[]).filter((l) => !soloLibro || l === soloLibro)) {
@@ -135,6 +136,12 @@ export async function POST(req: NextRequest) {
           if (!cli) { faltantes.push({ empresa: e.empresa, ruc: e.ruc, libro, periodo, motivo: "sin-cliente", comprobantes: contable.length, total: totalContable }); sinSire.push(e.empresa); continue; }
           // Un periodo SIN MOVIMIENTO descargado (0 filas) también es un SIRE válido; lo que falta es el que nunca se descargó.
           if (!cache || !Array.isArray(cache.filas)) { faltantes.push({ empresa: e.empresa, ruc: e.ruc, libro, periodo, motivo: "sin-detalle", clienteId: cli.id, comprobantes: contable.length, total: totalContable }); sinSire.push(e.empresa); continue; }
+          // Detalle guardado ANTES de que cerrara el mes: le faltan comprobantes. En un mes ya cerrado no sirve para
+          // conciliar (todo lo posterior saldría "Solo contable"): se pide volver a extraerlo. En el mes en curso
+          // se concilia con lo que hay, avisando hasta cuándo llega.
+          const est = estadoDetalle(periodo, cache.at);
+          if (est.parcial && !est.enCurso) { faltantes.push({ empresa: e.empresa, ruc: e.ruc, libro, periodo, motivo: "detalle-parcial", clienteId: cli.id, comprobantes: contable.length, total: totalContable, guardado: est.guardado }); sinSire.push(e.empresa); continue; }
+          if (est.parcial) avisos.push(`${e.empresa}: el SIRE de ${libro} se extrajo el ${est.guardado} con el mes aún abierto; lo emitido después no está y saldrá como "Solo contable".`);
           const r = sireDesdeDetalle(cache, `detalle:${cli.id}:${libro}`, `Detalle SIRE ${libro} ${periodo} (descargado ${cache.at?.slice(0, 10) ?? ""})`, libro);
           if (typeof r === "string") { avisos.push(`${e.empresa}: ${r}`); continue; }
           if (r.libro !== libro) { avisos.push(`${e.empresa}: el Detalle SIRE guardado no es de ${libro}.`); continue; }
