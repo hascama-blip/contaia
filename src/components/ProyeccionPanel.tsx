@@ -384,7 +384,7 @@ function Detalle({ titulo, a, contraparte }: { titulo: string; a: AnalisisDetall
             <p className="px-3 pt-2 text-xs text-slate-600">
               {a.comprobantes} comprobante(s) · {a.contrapartes} {contraparte.toLowerCase()} · total <b>{soles(a.total)}</b>
               {a.notasCredito.comprobantes > 0 && <> · {a.notasCredito.comprobantes} NC por {soles(a.notasCredito.total)}</>}
-              {a.monedaExtranjera > 0 && <> · {a.monedaExtranjera} en moneda extranjera (a soles)</>}
+              {a.monedaExtranjera > 0 && <> · {a.monedaExtranjera} en moneda extranjera (el SIRE ya los trae en soles)</>}
             </p>
             <Grupos titulo="Por tipo de comprobante" col="Tipo" filas={a.porTipo} />
             <Grupos titulo={`Principales ${contraparte.toLowerCase()}`} col={contraparte} filas={a.top} />

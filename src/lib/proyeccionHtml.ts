@@ -22,7 +22,7 @@ function bloqueDetalle(titulo: string, a: AnalisisDetalle | null, contraparte: s
   if (!a) return `<h2>${esc(titulo)}</h2><p class="nota">No se ha generado el Detalle SIRE de este libro para el periodo.</p>`;
   if (!a.comprobantes) return `<h2>${esc(titulo)}</h2><p class="nota">Sin comprobantes en el periodo.</p>`;
   return `<h2>${esc(titulo)}</h2>
-  <p class="nota" style="margin:0 0 4px">${a.comprobantes} comprobante(s) · ${a.contrapartes} ${contraparte === "Cliente" ? "cliente(s)" : "proveedor(es)"} · base ${soles(a.base)} · IGV ${soles(a.igv)} · total ${soles(a.total)}${a.notasCredito.comprobantes ? ` · ${a.notasCredito.comprobantes} nota(s) de crédito por ${soles(a.notasCredito.total)}` : ""}${a.monedaExtranjera ? ` · ${a.monedaExtranjera} en moneda extranjera (convertidos a soles)` : ""}</p>
+  <p class="nota" style="margin:0 0 4px">${a.comprobantes} comprobante(s) · ${a.contrapartes} ${contraparte === "Cliente" ? "cliente(s)" : "proveedor(es)"} · base ${soles(a.base)} · IGV ${soles(a.igv)} · total ${soles(a.total)}${a.notasCredito.comprobantes ? ` · ${a.notasCredito.comprobantes} nota(s) de crédito por ${soles(a.notasCredito.total)}` : ""}${a.monedaExtranjera ? ` · ${a.monedaExtranjera} en moneda extranjera (el SIRE ya los trae en soles)` : ""}</p>
   ${tablaGrupos("Por tipo de comprobante", "Tipo", a.porTipo, false)}
   ${tablaGrupos(contraparte === "Cliente" ? "Principales clientes" : "Principales proveedores", contraparte, a.top, true)}`;
 }

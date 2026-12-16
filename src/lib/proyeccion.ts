@@ -28,7 +28,7 @@ export interface GrupoDetalle { nombre: string; ruc?: string; comprobantes: numb
 export interface AnalisisDetalle {
   comprobantes: number;
   base: number; igv: number; noGravado: number; total: number;
-  /** Comprobantes en moneda extranjera (ya convertidos a soles con su tipo de cambio). */
+  /** Comprobantes en moneda extranjera (el SIRE ya trae sus montos en soles: no se convierten). */
   monedaExtranjera: number;
   notasCredito: { comprobantes: number; total: number };
   porTipo: GrupoDetalle[];

@@ -148,6 +148,10 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
   nombre en A1 toma como empresa el nombre del archivo (sin "RCE "/"RVIE "). Probado: lectura anterior = nueva en 15
   comparaciones; 6 archivos sucios por la ruta = 1.1 s. ⚠️ Regla: ningún lector de Excel debe recorrer `ws.rowCount ×
   ws.columnCount`; usar `matrizDeHoja` o `eachRow`/`eachCell` sin `includeEmpty`.
+  **Moneda extranjera: NO se convierte** (corrección del dueño, dic-2026): el SIRE ya entrega base, IGV y total EN SOLES
+  (Moneda y Tipo Cambio son informativos). Antes `sireDesdeFilas` multiplicaba esos montos por el tipo de cambio y los
+  inflaba; se quitó. Vale para la conciliación SIRE vs contabilidad (ventas y compras), la proyección y Kallpa, que leen
+  el detalle con la misma función. El tipo de cambio solo queda como dato informativo en el cruce.
 - **Empresas de SIMULACIÓN** (`src/lib/demo.ts`, `demoRutas.ts`, panel `DemoSupremo.tsx` en Supremo,
   `/api/demo`): 4 empresas ficticias (RUC 20 sana, RUC 20 con riesgos, RUC 10 con negocio, RUC 10
   sin negocio) con datos en todos los módulos (SUNAT, SIRE resumen/detalle/estado, buzón, DJ mensual
