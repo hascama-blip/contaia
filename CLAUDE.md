@@ -200,6 +200,24 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
   esperando esa 2.ª consulta, incluso con el detalle ya guardado): ya no se piden solos tras extraer; hay un botón
   "Consultar excluidos / no incluidos" que no bloquea el botón Extraer ni el Excel (`niBusy`, `periodoVisto` evita
   pisar otro mes). Si ya están guardados (v2) salen directo.
+- **Detalle SIRE — detalle guardado ANTES del cierre del mes = INCOMPLETO** (dic-2026; caso real RTP San Cristóbal ventas
+  202611: el Excel de Radar traía 3,244 comprobantes y terminaba el 23/11; la propuesta bajada de SUNAT, 4,515). El detalle
+  se guarda la primera vez y luego se sirve de lo guardado; si se extrajo con el mes abierto, quedaba así para siempre.
+  `src/lib/sireDetalleEstado.ts` (puro): `cierreDePeriodo` = día 2 del mes siguiente 00:00 de Lima (SUNAT incorpora los
+  comprobantes al día siguiente) y `estadoDetalle(periodo, at)` → `parcial` (guardado antes del cierre), `enCurso` (el mes
+  aún no cierra) y la frase del aviso. En `/api/clientes/[id]/sire-detalle`: detalle parcial + llega la Clave SOL → se
+  vuelve a extraer SOLO (la respuesta trae `reemplazo` con lo que tenía el guardado); sin clave o si SUNAT falla → se entrega
+  lo guardado con `parcial`, `avisoParcial` (y `errorActualizar`) y la pantalla lo muestra en un cuadro rojo. Mes en curso:
+  lo extraído en las últimas 6 horas se reutiliza; aviso ámbar "trae lo emitido hasta el día anterior". El ZIP por rango
+  marca la fila en rojo ("INCOMPLETO: se guardó el…"), la **conciliación SIRE vs contabilidad no usa un detalle parcial de
+  un mes ya cerrado** (faltante `detalle-parcial`: "SIRE incompleto: volver a extraer"; en el mes en curso concilia con un
+  aviso) y la proyección lo avisa. Además, en `sire.ts` (por si SUNAT entrega menos de lo debido): `descomprimirSiHaceFalta`
+  une TODOS los .txt del ZIP (antes solo el primero), se bajan TODOS los `archivoReporte` del ticket (`unirPartes`, el
+  encabezado una sola vez), no se descarga mientras SUNAT diga que el ticket sigue en proceso aunque ya muestre el nombre
+  del archivo, y se guarda `informados` (cntCPInformados del ticket) para compararlo con las filas leídas.
+  Probado con un SUNAT simulado (`SUNAT_TOKEN_URL` / `SIRE_API_BASE` apuntando a un servidor local): 9 + 12 + 3
+  comprobaciones. ⚠️ No se pudo ver la fecha de guardado del caso real ni probar contra SUNAT: si tras volver a extraer
+  siguen faltando comprobantes, revisar con Modo diagnóstico el `archivoReporte` del ticket y `informados`.
 - **Detalle SIRE — rango de meses → ZIP** (`DetalleSirePanel.tsx`, pestaña "Rango de meses (ZIP)"): Desde/Hasta
   (máx. 24 meses); extrae mes por mes con la misma ruta (`pedirPeriodo`: lo guardado sale al instante, lo demás se
   pide a SUNAT esperando el ticket) y al final llama a `POST /api/sire-detalle/zip` `{ clienteId, tipo, periodos }`,

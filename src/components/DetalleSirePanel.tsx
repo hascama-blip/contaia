@@ -27,6 +27,8 @@ export default function DetalleSirePanel({ clienteId, tipo, periodoInicial }: { 
   const [diagModo, setDiagModo] = useState(false);
   const puedeDiag = usePuedeDiag(); // el Modo diagnóstico solo lo ve el supremo
   const [refrescar, setRefrescar] = useState(false);
+  // Aviso de detalle incompleto (guardado antes del cierre del mes) o de mes en curso.
+  const [parcial, setParcial] = useState<string | null>(null);
   const [diag, setDiag] = useState<string | null>(null);
   const [bloque, setBloque] = useState<any>(null);
   // Ventana de aviso cuando SUNAT demora: "esperando" = seguimos reintentando solos;
@@ -49,7 +51,7 @@ export default function DetalleSirePanel({ clienteId, tipo, periodoInicial }: { 
   };
 
   async function extraer() {
-    setError(null); setInfo(null); setDiag(null); setBloque(null);
+    setError(null); setInfo(null); setDiag(null); setBloque(null); setParcial(null);
     setDemora(null); avisoCerrado.current = false; setSunatAcepto(false);
     setNiNota(null);
     const solPass = getSolPass(clienteId);
@@ -133,8 +135,18 @@ export default function DetalleSirePanel({ clienteId, tipo, periodoInicial }: { 
         if (diagModo) { setInfo("Diagnóstico listo (revisa la traza cruda abajo)."); await buscarNoIncluidos(periodo, solUser, solPass, true); return; }
         const desde = data.desdeCache
           ? ` · guardado (${new Date(data.cacheAt).toLocaleString("es-PE")}) — no se reconsultó SUNAT`
-          : " · recién extraído de SUNAT (guardado en caché)";
-        setInfo(`${b?.comprobantes ?? 0} comprobante(s) de ${libro}${desde}.`);
+          : data.reemplazo
+            ? ` · recién extraído de SUNAT. Reemplazó al guardado el ${new Date(data.reemplazo.guardado).toLocaleDateString("es-PE")}, que se había extraído antes del cierre del mes y solo tenía ${data.reemplazo.comprobantes} comprobante(s)`
+            : " · recién extraído de SUNAT (guardado en caché)";
+        // Lo que SUNAT informó en el ticket, cuando lo informa: sirve para ver si el archivo llegó completo.
+        const inf = Number(b?.informados) || 0;
+        setInfo(`${b?.comprobantes ?? 0} comprobante(s) de ${libro}${desde}.${inf && inf !== (b?.comprobantes ?? 0) ? ` SUNAT informó ${inf} en el ticket de la propuesta.` : ""}`);
+        // Detalle guardado ANTES de que cerrara el mes: está incompleto y hay que decirlo con claridad.
+        if (data.desdeCache && data.parcial) {
+          setParcial(`${data.avisoParcial ?? "Este detalle se guardó antes del cierre del mes y puede estar incompleto."}${data.errorActualizar ? ` Se intentó actualizarlo y SUNAT respondió: ${data.errorActualizar}` : data.enCurso ? "" : " Carga tus accesos SOL (arriba) y pulsa Extraer: se actualiza solo."}`);
+        } else if (data.enCurso) {
+          setParcial(data.avisoParcial ?? null);
+        }
         // Los excluidos / no incluidos NO se piden solos: SUNAT los demora varios minutos. Se consultan
         // con su botón (en segundo plano) y, si ya están guardados, salen directo.
         return;
@@ -207,7 +219,8 @@ export default function DetalleSirePanel({ clienteId, tipo, periodoInicial }: { 
       if (!res.ok) return { ok: false, nota: String(data.error ?? "No se pudo extraer.").slice(0, 160) };
       if (data.pendiente) { nota(`SUNAT está generando el archivo… (${intento + 1}/8)`); await new Promise((r) => setTimeout(r, 8000)); continue; }
       const b = esVentas ? data.ventas : data.compras;
-      return { ok: true, nota: `${b?.comprobantes ?? 0} comprobante(s)${data.desdeCache ? " · ya guardado" : " · extraído de SUNAT"}` };
+      if (data.desdeCache && data.parcial && !data.enCurso) return { ok: true, nota: `⚠ ${b?.comprobantes ?? 0} comprobante(s) · INCOMPLETO: guardado el ${new Date(data.cacheAt).toLocaleDateString("es-PE")}, antes del cierre del mes${data.errorActualizar ? ` (no se pudo actualizar: ${String(data.errorActualizar).slice(0, 90)})` : ". Carga tus accesos SOL y repite"}` };
+      return { ok: true, nota: `${b?.comprobantes ?? 0} comprobante(s)${data.desdeCache ? " · ya guardado" : data.reemplazo ? ` · actualizado desde SUNAT (el guardado tenía ${data.reemplazo.comprobantes})` : " · extraído de SUNAT"}${data.enCurso ? " · mes en curso" : ""}` };
     }
     return { ok: false, nota: "SUNAT sigue generando el archivo. Vuelve a pulsar el botón en unos minutos (lo retoma)." };
   }
@@ -372,6 +385,7 @@ export default function DetalleSirePanel({ clienteId, tipo, periodoInicial }: { 
         </ul>
       )}
       {info && <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">{info}</div>}
+      {parcial && <div className={`mt-3 rounded-lg border px-3 py-2 text-sm font-medium ${/INCOMPLETO/.test(parcial) ? "border-red-300 bg-red-50 text-red-800" : "border-amber-300 bg-amber-50 text-amber-900"}`}>⚠ {parcial}</div>}
       {!modoRango && !esVentas && hayDatos && (
         <div className="mt-2 rounded-lg border border-brand-200 bg-brand-50/50 px-3 py-2 text-xs text-brand-800">
           ➡ Esta relación queda guardada. Para bajar los <strong>XML con glosa</strong> de estas compras, ve a{" "}

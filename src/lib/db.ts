@@ -1883,7 +1883,7 @@ export async function setSireDetalleCache(
   clienteId: string,
   tipo: "ventas" | "compras",
   periodo: string,
-  bloque: { columnas: string[]; filas: string[][]; comprobantes: number }
+  bloque: { columnas: string[]; filas: string[][]; comprobantes: number; informados?: number }
 ): Promise<void> {
   return conBloqueoStore(async () => {
   const store = await readStore();

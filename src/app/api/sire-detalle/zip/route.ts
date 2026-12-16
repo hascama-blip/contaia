@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { zipSync } from "fflate";
 import ExcelJS from "exceljs";
 import { getClienteAutorizado } from "@/lib/auth";
+import { estadoDetalle } from "@/lib/sireDetalleEstado";
 import { excelDetalleSire } from "@/lib/sireDetalleExcel";
 import { VERSION_NO_INCLUIDOS } from "@/lib/db";
 
@@ -38,11 +39,13 @@ export async function POST(req: NextRequest) {
     const cache = cliente.sireDetalle?.[`${tipo}-${p}`];
     if (!cache) { ws.addRow([p, mes, "", "", "", "NO EXTRAÍDO: falta descargarlo de SUNAT", ""]); continue; }
     const ni = cache.noIncluidos?.v === VERSION_NO_INCLUIDOS ? cache.noIncluidos : undefined;
+    const est = estadoDetalle(p, cache.at);
     const bloque = { columnas: cache.columnas, filas: cache.filas, noIncluidos: ni };
     const iTotal = (cache.columnas ?? []).findIndex((c) => /^total cp|importe total/i.test(String(c).trim()));
     const total = iTotal >= 0 ? Math.round((cache.filas ?? []).reduce((a, f) => a + num(f[iTotal]), 0) * 100) / 100 : "";
-    const row = ws.addRow([p, mes, cache.filas?.length ?? 0, total, ni ? ni.filas?.length ?? 0 : "no consultado", cache.filas?.length ? "Con comprobantes" : "Sin movimiento en SUNAT", cache.at ? cache.at.slice(0, 16).replace("T", " ") : ""]);
+    const row = ws.addRow([p, mes, cache.filas?.length ?? 0, total, ni ? ni.filas?.length ?? 0 : "no consultado", est.parcial ? (est.enCurso ? "Mes en curso: trae lo emitido hasta el día anterior a la extracción" : `INCOMPLETO: se guardó el ${est.guardado}, antes del cierre del mes. Volver a extraer`) : cache.filas?.length ? "Con comprobantes" : "Sin movimiento en SUNAT", cache.at ? cache.at.slice(0, 16).replace("T", " ") : ""]);
     row.getCell(4).numFmt = "#,##0.00";
+    if (est.parcial && !est.enCurso) row.eachCell((c) => { c.font = { bold: true, color: { argb: "FFB91C1C" } }; });
     archivos[`detalle-sire-${tipo}-${p}.xlsx`] = new Uint8Array(await excelDetalleSire({ [tipo]: bloque }));
     incluidos++;
   }

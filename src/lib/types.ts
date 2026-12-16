@@ -246,6 +246,8 @@ export interface Cliente {
    *  para no reconsultar SUNAT y reducir el 429. */
   sireDetalle?: Record<string, {
     columnas: string[]; filas: string[][]; comprobantes: number; at: string;
+    /** Comprobantes que SUNAT informó en el ticket de la propuesta (si lo informó). */
+    informados?: number;
     /** Comprobantes que SUNAT dejó FUERA de la propuesta (ventas: "no incluidos", p. ej. rechazados;
      *  compras: "excluidos"). Van aparte: no cuentan en conciliaciones ni proyecciones. */
     noIncluidos?: { columnas: string[]; filas: string[][]; comprobantes: number; at: string; nota?: string; /** versión de la consulta que lo obtuvo */ v?: number };

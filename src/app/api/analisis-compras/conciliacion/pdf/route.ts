@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
   const cierre = Array.isArray(body?.cierre) ? body.cierre.slice(0, 40) : [];
   const hoy = /^\d{4}-\d{2}-\d{2}$/.test(String(body?.hoy)) ? String(body.hoy) : hoyLima();
   const faltantes = Array.isArray(body?.faltantes)
-    ? body.faltantes.slice(0, 80).map((f: any) => ({ empresa: String(f?.empresa ?? "").slice(0, 120), ruc: String(f?.ruc ?? "").replace(/\D/g, "").slice(0, 11), libro: f?.libro === "compras" ? "compras" : "ventas", motivo: f?.motivo === "sin-cliente" ? "sin-cliente" : "sin-detalle", comprobantes: Number(f?.comprobantes) || 0, total: Number(f?.total) || 0 }))
+    ? body.faltantes.slice(0, 80).map((f: any) => ({ empresa: String(f?.empresa ?? "").slice(0, 120), ruc: String(f?.ruc ?? "").replace(/\D/g, "").slice(0, 11), libro: f?.libro === "compras" ? "compras" : "ventas", motivo: f?.motivo === "sin-cliente" ? "sin-cliente" : f?.motivo === "detalle-parcial" ? "detalle-parcial" : "sin-detalle", comprobantes: Number(f?.comprobantes) || 0, total: Number(f?.total) || 0 }))
     : [];
 
   let browser: any;
