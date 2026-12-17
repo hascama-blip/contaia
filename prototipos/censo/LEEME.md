@@ -186,6 +186,31 @@ claude.ai (base de datos, archivos, usuario, avisos en vivo) para correr el port
   la ficha, en vez de la de «foto del libro») y, en `fotos`, un **PDF** (`data:application/pdf;base64,…`) con `titulo`,
   que es el nombre con que queda el documento. Criterio usado: la fecha del traspaso es la de **inscripción en el libro
   padrón** (hasta ese día la asociación reconoce como socio al anterior); las fechas del contrato van en `documento`.
+  **Corregir la fecha**: si el expediente ya se había aplicado sin fecha de inscripción (quedó con la del día de la carga)
+  y se vuelve a cargar con `traspaso.fecha`, el stand ya es de la persona y se corrige la fecha de ese traspaso
+  (`correccionFecha` en el motor; `corregirFechaTraspaso` en `src/api/stands.js`): `propietarioDesde`, el `hasta` del
+  último tramo del historial (lo anterior queda en `correcciones` del tramo) y, si heredó el N°, `numeroDesde`,
+  `numeroHeredadoDe.fecha` y el `numeroHistorial` de quien lo cedió. Solo aplica si el stand no tenía fecha o si la que
+  tiene es la de ese traspaso (el último tramo termina ese día); en otro caso avisa la diferencia y no cambia nada.
+- **Numerar a los que no tienen N°** (admin y administración general): Padrón → "Numerar a los sin N°" o
+  Administración → `/portal#numerar` (`src/pages/Numerar.js`, plan puro en `src/lib/numeracion.js`, guardado en
+  `src/api/numeracion.js`). Lista a los asociados sin N° de verdad (vacío o "S/N-…"), menos los «Transferido». Vienen
+  marcados los vigentes con al menos un stand; los demás salen sin marcar y con el motivo. Orden por defecto: fecha de
+  ingreso; si falta, la fecha desde la que es suyo su stand más antiguo; si tampoco, el día en que se agregó la ficha
+  (`creadoAt`). También por orden de alta o por apellidos. Números consecutivos desde el siguiente al mayor usado alguna
+  vez (vigente o en un `numeroHistorial`); los que están en uso se saltan. Cada ficha guarda
+  `numeroAsignado: { numero, fecha, modo: "numeracion", orden, antes, referencia, origen, lote, por }` (se ve junto al
+  N° en la ficha) y la última tanda se puede descargar en CSV y **deshacer** (`deshacerNumeracion`: vuelve a lo que
+  tenía quien conserva ese N°).
+- **Relación del padrón (PDF)**: toda extracción masiva del padrón genera además el listado con la estructura del
+  Registro de Padrón de Asociados en hojas sueltas (`src/lib/relacionPadron.js`, A4 horizontal): encabezado de la
+  Asociación en cada hoja y las columnas N° ord. · N° cód. asoc. · N° folio · fecha de ingreso · cant. stand · N° stand
+  y N° de cuenta bco. (`codigo-cuenta`, 4 por renglón) · apellidos y nombres · fecha de nac. · DNI · dirección · distrito
+  · celular, en orden alfabético y sin los «Transferido». Sale junto con "Exportar a Excel (CSV)" del Padrón y con
+  "Padrón completo" de Reportes, dentro del ZIP de fichas (`RELACION DEL PADRON.pdf`) y con el botón "Relación del
+  padrón (PDF)", que deja elegir el N° del libro y los folios (se recuerdan en el navegador, `localStorage`). El folio
+  no es un dato de la ficha: por defecto la relación ocupa los primeros folios y sigue una ficha por folio en el mismo
+  orden (folio = hojas de la relación + N° de orden); se puede indicar el primer folio o dejar la columna en blanco.
 - **Stand de la asociación, libre**: `asociacionNota` "APCCIC-LIBRE" (o "LIBRE") y sin inquilino (`asociacionLibre` en
   `src/lib/padron.js`): no figura a nombre de nadie, aunque en su historial haya un dueño anterior. Así están el 1097 y,
   por pedido de la directiva (diciembre de 2026), el 1109 (regla de arranque de una sola vez

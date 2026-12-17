@@ -11,8 +11,8 @@ import { aplicarFichas, archivoDesdeDataURL } from "../api/actualizarFichas.js";
 import { MOTIVOS_TRASPASO } from "../config.js";
 import { hoy, ahoraISO, fecha } from "../lib/formato.js";
 
-const TONO_STAND = { traspaso: "info", asignado: "ok", creado: "ok", suyo: "neutro", vendido: "neutro", conflicto: "alerta" };
-const TEXTO_STAND = { traspaso: "Traspaso", asignado: "Se asigna", creado: "Stand nuevo", suyo: "Ya es suyo", vendido: "Ya lo vendió", conflicto: "Revisar" };
+const TONO_STAND = { traspaso: "info", asignado: "ok", creado: "ok", fecha: "info", suyo: "neutro", vendido: "neutro", conflicto: "alerta" };
+const TEXTO_STAND = { traspaso: "Traspaso", asignado: "Se asigna", creado: "Stand nuevo", fecha: "Fecha corregida", suyo: "Ya es suyo", vendido: "Ya lo vendió", conflicto: "Revisar" };
 
 /** Abre el PDF del expediente en otra pestaña (el archivo lo trae dentro, aún no está en el servidor). */
 function abrirPdf(adjunto) {
@@ -58,13 +58,13 @@ export function ActualizarFichas() {
 
   async function aplicar() {
     const r = resumir(informe.filas);
-    if (!confirm(`Se guardarán los cambios: ${r.existentes} fichas actualizadas, ${r.nuevas} fichas nuevas, ${r.traspasos} traspasos (el dueño anterior queda en el historial) y la foto o el PDF de cada ficha como documento. ¿Continuar?`)) return;
+    if (!confirm(`Se guardarán los cambios: ${r.existentes} fichas actualizadas, ${r.nuevas} fichas nuevas, ${r.traspasos} traspasos (el dueño anterior queda en el historial)${r.fechas ? `, ${r.fechas} fecha(s) de traspaso corregidas` : ""} y la foto o el PDF de cada ficha como documento. ¿Continuar?`)) return;
     setAvance({ hechos: 0, total: lote.fichas.length, actual: "" });
     try {
       const filas = await aplicarFichas(lote, datos, { por: usuario.id, motivo, onAvance: (hechos, total, actual) => setAvance({ hechos, total, actual }) });
       setInforme({ modo: "aplicado", filas });
       const fin = resumir(filas);
-      avisar(fin.errores ? `Terminado con ${fin.errores} error(es): revisa la tabla.` : `Listo: ${fin.existentes} fichas actualizadas, ${fin.nuevas} nuevas y ${fin.traspasos} traspasos.`, fin.errores ? "error" : "ok");
+      avisar(fin.errores ? `Terminado con ${fin.errores} error(es): revisa la tabla.` : `Listo: ${fin.existentes} fichas actualizadas, ${fin.nuevas} nuevas y ${fin.traspasos} traspasos${fin.fechas ? `; ${fin.fechas} fecha(s) de traspaso corregidas` : ""}.`, fin.errores ? "error" : "ok");
     } catch (err) {
       avisar(err?.message || "No se pudo terminar la actualización.", "error");
     } finally {
@@ -87,7 +87,8 @@ export function ActualizarFichas() {
           ficha figuraba a nombre de otra persona y la ficha es de alguien nuevo en el libro, se registra el <b>traspaso</b>: el
           dueño anterior queda en el historial del stand, igual que con «Registrar venta o traspaso». La foto de cada ficha
           (o el PDF del expediente) queda en los documentos de la persona. Si el archivo trae la fecha y el motivo de un
-          traspaso, se usan esos; el motivo de abajo vale para los demás.
+          traspaso, se usan esos; el motivo de abajo vale para los demás. Si vuelves a cargar un expediente que ya se aplicó, ahora
+          con su fecha de inscripción, se <b>corrige la fecha</b> con que quedó ese traspaso (no se duplica nada).
         </p>
         <div className="fila-acciones" style=${{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "end" }}>
           <label className="btn btn-ghost" style=${{ cursor: "pointer" }}>
@@ -112,7 +113,7 @@ export function ActualizarFichas() {
       ${informe && html`
         <div className=${`aviso ${aplicado ? (r.errores ? "aviso-alerta" : "aviso-ok") : "aviso-info"}`} style=${{ marginTop: 16 }}>
           <span><b>${aplicado ? "Actualización guardada." : "Revisión (todavía no se guardó nada)."}</b>
-            ${" "}${r.existentes} ya estaban en el padrón · ${r.nuevas} fichas nuevas (por revisar) · ${r.traspasos} traspasos · ${r.asignados} stands asignados
+            ${" "}${r.existentes} ya estaban en el padrón · ${r.nuevas} fichas nuevas (por revisar) · ${r.traspasos} traspasos · ${r.asignados} stands asignados${r.fechas ? ` · ${r.fechas} fecha(s) de traspaso corregidas` : ""}
             ${r.conflictos ? ` · ${r.conflictos} stands para revisar a mano` : ""} · ${r.documentos} documentos (foto o PDF) ${aplicado ? "adjuntados" : "por adjuntar"}${r.errores ? ` · ${r.errores} con error` : ""}.</span>
         </div>
         <div className="card" style=${{ marginTop: 12 }}>

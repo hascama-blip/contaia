@@ -7,6 +7,7 @@ import { soles, fecha, hoy } from "../lib/formato.js";
 import { aCSV, descargar, COLUMNAS_PADRON } from "../lib/exportar.js";
 import { ESTADOS_STAND, GRAVEDADES, ESTADOS_INCIDENCIA } from "../lib/types.js";
 import { contarEjemplos, vaciarEjemplos } from "../api/mantenimiento.js";
+import { descargarRelacion } from "../components/RelacionPadron.js";
 
 export function Reportes() {
   const { datos, derivados, caps, avisar, puedeEscribir } = useApp();
@@ -30,7 +31,12 @@ export function Reportes() {
   }
   const standsTxt = (a) => (mapaStands.get(a.id) || []).map((s) => s.codigo).join(" ");
   const descargas = [
-    ["Padrón completo", () => bajar("padron-asociados", COLUMNAS_PADRON(mapaStands, atraso), ordenarPorNumero(datos.asociados))],
+    ["Padrón completo", async () => {
+      await bajar("padron-asociados", COLUMNAS_PADRON(mapaStands, atraso), ordenarPorNumero(datos.asociados));
+      // Toda extracción del padrón lleva también la relación en PDF (estructura del libro de hojas sueltas).
+      try { await descargarRelacion(datos.asociados, mapaStands); avisar("Padrón completo: Excel (CSV) y relación en PDF."); }
+      catch (e) { if (e?.code !== "declined") avisar(`La relación en PDF no se pudo generar: ${mensajeError(e)}`, "error"); }
+    }],
     ["Fichas pendientes", () => bajar("fichas-pendientes", [
       { titulo: "N°", valor: (a) => a.numero }, { titulo: "Asociado", valor: nombreCompleto }, { titulo: "Stands", valor: standsTxt },
       { titulo: "Celular", valor: (a) => a.celular }, { titulo: "Estado", valor: (a) => estadoCenso(a) }, { titulo: "Visita programada", valor: (a) => a.censo?.visita || "" },

@@ -80,6 +80,47 @@ export async function transferirStand(codigo, t, { asociados, stands, mapaStands
 }
 
 /**
+ * Corrige la fecha de un traspaso YA registrado (el stand ya es del nuevo dueño): la fecha desde
+ * la que es suyo, el cierre del tramo del dueño anterior y, si en ese traspaso heredó el N°, las
+ * fechas de esa cesión. Lo usa «Actualizar con fichas del libro» al volver a cargar un expediente
+ * con su fecha de inscripción. Lo que había antes queda en `correcciones` del tramo.
+ * @param {{ nuevoId:string, fecha:string, antes:string, conTramo:boolean, motivo?:string, documento?:string, observacion?:string }} c
+ */
+export async function corregirFechaTraspaso(codigo, c, { asociados, por }) {
+  const stand = await db.leerStand(codigo); // lo último guardado
+  if (!stand) throw new Error(`El stand ${codigo} no existe.`);
+  if (stand.propietarioId !== c.nuevoId) throw new Error(`El stand ${codigo} ya no figura a nombre de esa persona: no se corrigió la fecha.`);
+  const ahora = ahoraISO();
+  const cambios = { propietarioDesde: c.fecha };
+  const historial = [...(stand.historial || [])];
+  const ultimo = historial[historial.length - 1];
+  if (c.conTramo && ultimo && ultimo.hasta === c.antes) {
+    const previo = { hasta: ultimo.hasta, por: por || null, registradoAt: ahora };
+    const corregido = { ...ultimo, hasta: c.fecha };
+    for (const k of ["motivo", "documento", "observacion"]) {
+      const v = String(c[k] || "").trim();
+      if (v && v !== (ultimo[k] || "")) { previo[k] = ultimo[k] || ""; corregido[k] = v; }
+    }
+    corregido.correcciones = [...(ultimo.correcciones || []), previo];
+    historial[historial.length - 1] = corregido;
+    cambios.historial = historial;
+  }
+  await db.actualizarStand(codigo, cambios);
+
+  // Si en ese traspaso heredó el N° del anterior, la cesión lleva la misma fecha.
+  const nuevo = asociados.find((a) => a.id === c.nuevoId);
+  const h = nuevo?.numeroHeredadoDe;
+  if (c.antes && h && h.stand === codigo && h.fecha === c.antes) {
+    await db.actualizarAsociado(nuevo.id, { numeroHeredadoDe: { ...h, fecha: c.fecha }, ...(nuevo.numeroDesde === c.antes ? { numeroDesde: c.fecha } : {}), actualizadoAt: ahora });
+    const anterior = asociados.find((a) => a.id === h.asociadoId);
+    const esEsa = (x) => x.stand === codigo && x.cedidoA === nuevo.id && x.hasta === c.antes;
+    if (anterior && (anterior.numeroHistorial || []).some(esEsa)) {
+      await db.actualizarAsociado(anterior.id, { numeroHistorial: anterior.numeroHistorial.map((x) => (esEsa(x) ? { ...x, hasta: c.fecha } : x)), actualizadoAt: ahora });
+    }
+  }
+}
+
+/**
  * Marca stands como propios de la Asociación. Si el stand figuraba a nombre de un asociado,
  * ese asociado pasa al historial del stand (nunca se borra) y su ficha queda «por revisar».
  * Si el stand no existía en la base, se crea. Si el ítem trae `inquilino` (quien lo ocupa según el

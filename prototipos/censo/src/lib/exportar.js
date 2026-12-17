@@ -6,6 +6,7 @@ import { fecha, hoy } from "./formato.js";
 import { nombreCompleto, nombreGaleria, faltantes, propietarioTexto, etiquetaNumero } from "./padron.js";
 import { archivoComoDataURL } from "./archivos.js";
 import { crearZip, nombreArchivoSeguro } from "./zip.js";
+import { pdfRelacion, leerOpcionesRelacion, opcionesPdf } from "./relacionPadron.js";
 
 let conexion = null;
 
@@ -248,6 +249,19 @@ export async function pdfFicha(a, { stands = [] } = {}) {
   return doc.output("blob");
 }
 
+/**
+ * PDF «Relación del padrón» con la estructura del libro de hojas sueltas (lib/relacionPadron.js).
+ * Sin `opciones` usa las que se recuerdan en este navegador (N° del libro y folios).
+ * @returns {Promise<{ blob: Blob, asociados: number, stands: number, hojas: number, primerFolio: number|null }>}
+ */
+export async function pdfRelacionPadron(asociados, { mapaStands, opciones = leerOpcionesRelacion() } = {}) {
+  const JsPDF = await cargarJsPDF();
+  return pdfRelacion(asociados, { mapaStands, ...opcionesPdf(opciones), JsPDF });
+}
+
+/** Nombre del archivo de la relación. */
+export const nombreRelacion = () => `relacion-padron-${hoy().iso}.pdf`;
+
 /** Filas de listaInquilinos(): { stand, nombre, dni, celular, ficha }. */
 export const COLUMNAS_INQUILINOS = (porId) => [
   { titulo: "Stand", valor: (i) => i.stand.codigo },
@@ -279,6 +293,7 @@ export const COLUMNAS_PADRON = (mapaStands, atraso) => [
 
 /**
  * Genera la ficha PDF de cada asociado y las entrega juntas en un ZIP (una carpeta plana, ordenadas por N°).
+ * El ZIP lleva además la «Relación del padrón» en PDF de esos mismos asociados.
  * @param {object[]} asociados
  * @param {{ mapaStands: Map<string, object[]>, onAvance?: (hechos:number, total:number, nombre:string) => void }} op
  * @returns {Promise<{ zip: Blob, generadas: number, errores: string[] }>}
@@ -304,6 +319,15 @@ export async function pdfTodasLasFichas(asociados, { mapaStands, onAvance } = {}
       errores.push(`${apellidos}, ${a.nombres || ""}: ${e?.message || "no se pudo generar"}`);
     }
   }
+  const generadas = entradas.length;
   entradas.push({ nombre: "INDICE.csv", datos: new TextEncoder().encode("\ufeff" + indice.join("\r\n")) });
-  return { zip: await crearZip(entradas), generadas: entradas.length - 1, errores };
+  let relacion = false;
+  try {
+    const r = await pdfRelacionPadron(asociados, { mapaStands });
+    entradas.unshift({ nombre: "RELACION DEL PADRON.pdf", datos: r.blob });
+    relacion = true;
+  } catch (e) {
+    errores.push(`Relación del padrón: ${e?.message || "no se pudo generar"}`);
+  }
+  return { zip: await crearZip(entradas), generadas, relacion, errores };
 }

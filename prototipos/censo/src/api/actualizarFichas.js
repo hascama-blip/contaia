@@ -5,7 +5,7 @@ import * as db from "../lib/db.js";
 import { procesarFichas, copiarEstado, nombreDocumento, yaAdjunta } from "../lib/actualizarFichas.js";
 import { standsPorAsociado } from "../lib/padron.js";
 import { ahoraISO, hoy } from "../lib/formato.js";
-import { transferirStand } from "./stands.js";
+import { transferirStand, corregirFechaTraspaso } from "./stands.js";
 import { subirDocumentos } from "./documentos.js";
 
 const EXTENSION = { "image/png": "png", "application/pdf": "pdf" };
@@ -65,6 +65,13 @@ export async function aplicarFichas(lote, datos, { por, motivo, onAvance } = {})
       await refrescarAsociado(tr.nuevoId);
       const numeroDespues = estado.asociados.find((a) => a.id === tr.nuevoId)?.numero || "";
       return { hereda: numeroDespues && numeroDespues !== numeroAntes ? numeroDespues : null, anteriorSale };
+    },
+    corregirTraspaso: async (codigo, c) => {
+      const anteriorId = estado.asociados.find((a) => a.id === c.nuevoId)?.numeroHeredadoDe?.asociadoId || null;
+      await corregirFechaTraspaso(codigo, c, { asociados: estado.asociados, por });
+      await refrescarStand(codigo);
+      await refrescarAsociado(c.nuevoId);
+      await refrescarAsociado(anteriorId);
     },
     adjuntar: async (id, fotos) => {
       const a = estado.asociados.find((x) => x.id === id);

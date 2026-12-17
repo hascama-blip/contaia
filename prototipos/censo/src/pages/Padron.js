@@ -13,6 +13,7 @@ import { PanelCompletarDni } from "../components/CompletarDni.js";
 import { TablaInquilinos } from "../components/Inquilinos.js";
 import { PanelTraspaso } from "../components/Traspaso.js";
 import { PanelStand } from "./Stands.js";
+import { PanelRelacion, descargarRelacion } from "../components/RelacionPadron.js";
 import { reniecActivo } from "../lib/reniec.js";
 import { hoy } from "../lib/formato.js";
 
@@ -21,6 +22,8 @@ export function Padron() {
   const [filtro, setFiltro] = useState({ texto: "", galeria: "", censo: "" });
   const [verificando, setVerificando] = useState(false);
   const [completando, setCompletando] = useState(false);
+  const [relacion, setRelacion] = useState(false);
+  const sinNumero = useMemo(() => datos.asociados.filter((a) => !tieneNumero(a) && a.estado !== "transferido").length, [datos.asociados]);
   const [zipAvance, setZipAvance] = useState(null); // [hechos, total] mientras se generan las fichas
   const lista = useMemo(
     () => ordenarPorNumero(filtrarPadron(datos.asociados, derivados.mapaStands, filtro)),
@@ -44,7 +47,13 @@ export function Padron() {
       }
       const csv = aCSV(COLUMNAS_PADRON(derivados.mapaStands, derivados.atraso), lista);
       await descargar(`padron-asociados-${hoy().iso}.csv`, csv);
-      avisar("Padrón exportado.");
+      // Toda extracción del padrón lleva también la relación en PDF (estructura del libro de hojas sueltas).
+      try {
+        const r = await descargarRelacion(lista, derivados.mapaStands);
+        avisar(`Padrón exportado: Excel (CSV) y relación en PDF (${r.asociados} asociados, ${r.hojas} hoja${r.hojas === 1 ? "" : "s"}).`);
+      } catch (e) {
+        avisar(e?.code === "declined" ? "Padrón exportado en Excel (CSV); la relación en PDF no se descargó." : `Padrón exportado en Excel (CSV). La relación en PDF no se pudo generar: ${mensajeError(e)}`, e?.code === "declined" ? "ok" : "error");
+      }
     } catch (e) {
       if (e?.code !== "declined") avisar(mensajeError(e), "error");
     }
@@ -53,12 +62,12 @@ export function Padron() {
   /** Todas las fichas de la lista (según el filtro activo) en PDF, dentro de un ZIP. Solo administración. */
   async function descargarFichasZip() {
     if (zipAvance || !lista.length) return;
-    if (!confirm(`Se generará la ficha PDF de ${lista.length} asociado${lista.length === 1 ? "" : "s"} (los de la lista actual) y se descargarán en un ZIP. Puede tardar un par de minutos. ¿Continuar?`)) return;
+    if (!confirm(`Se generará la ficha PDF de ${lista.length} asociado${lista.length === 1 ? "" : "s"} (los de la lista actual), más la relación del padrón, y se descargarán en un ZIP. Puede tardar un par de minutos. ¿Continuar?`)) return;
     setZipAvance([0, lista.length]);
     try {
       const r = await pdfTodasLasFichas(lista, { mapaStands: derivados.mapaStands, onAvance: (hechos, total) => setZipAvance([hechos, total]) });
       await descargar(`fichas-padron-${hoy().iso}.zip`, r.zip);
-      avisar(r.errores.length ? `${r.generadas} fichas en el ZIP; ${r.errores.length} no se pudieron generar: ${r.errores.slice(0, 3).join(" · ")}` : `${r.generadas} fichas descargadas en el ZIP.`, r.errores.length ? "error" : undefined);
+      avisar(r.errores.length ? `${r.generadas} fichas en el ZIP; ${r.errores.length} no se pudieron generar: ${r.errores.slice(0, 3).join(" · ")}` : `${r.generadas} fichas y la relación del padrón descargadas en el ZIP.`, r.errores.length ? "error" : undefined);
     } catch (e) {
       if (e?.code !== "declined") avisar(mensajeError(e), "error");
     } finally {
@@ -74,11 +83,14 @@ export function Padron() {
           ${caps.descargas && html`<button className="btn btn-ghost" onClick=${exportar}>Exportar a Excel (CSV)</button>`}
           ${caps.descargas && html`<button className="btn btn-ghost" onClick=${() => setCompletando(true)}>Completar DNI en un Excel…</button>`}
           ${caps.descargas && usuario?.esAdminGeneral && html`<button className="btn btn-ghost" disabled=${!!zipAvance} onClick=${descargarFichasZip}>${zipAvance ? `Generando ${zipAvance[0]} de ${zipAvance[1]}…` : "Descargar fichas en PDF (ZIP)"}</button>`}
+          ${caps.descargas && html`<button className="btn btn-ghost" onClick=${() => setRelacion(true)}>Relación del padrón (PDF)</button>`}
           ${usuario?.esAdmin && html`<a className="btn btn-ghost" href="#actualizar">Actualizar con fichas del libro</a>`}
+          ${usuario?.esAdminGeneral && puedeEscribir && html`<a className="btn btn-ghost" href="#numerar">Numerar a los sin N°${sinNumero ? ` (${sinNumero})` : ""}</a>`}
           ${puedeEscribir && reniecActivo() && html`<button className="btn btn-ghost" onClick=${() => setVerificando(true)}>Verificar DNI con RENIEC</button>`}
           ${puedeEscribir !== false && html`<a className="btn btn-primary" href="#nueva">+ Nueva ficha</a>`}`} />
       ${verificando && html`<${VerificacionMasiva} asociados=${lista} onCerrar=${() => setVerificando(false)} />`}
       ${completando && html`<${PanelCompletarDni} onCerrar=${() => setCompletando(false)} />`}
+      ${relacion && html`<${PanelRelacion} asociados=${lista} onCerrar=${() => setRelacion(false)} />`}
 
       <div className="pestanas" role="tablist" aria-label="Qué ver del padrón">
         <button role="tab" id="pad-tab-asociados" aria-selected=${vista === "asociados"} onClick=${() => setVista("asociados")}>Asociados (${datos.asociados.length})</button>

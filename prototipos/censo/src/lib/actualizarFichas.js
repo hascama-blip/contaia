@@ -20,7 +20,9 @@
 // testamento…). Cada ficha puede traer, además:
 //  - `traspaso: { fecha, motivo, documento, observacion }`: los datos de SU traspaso (si no, se
 //    usan el motivo elegido en pantalla y la fecha de ingreso). Con este bloque el stand cambia
-//    de dueño aunque la persona ya tuviera N°.
+//    de dueño aunque la persona ya tuviera N°. Si el stand YA es suyo (el expediente se cargó
+//    antes, sin la fecha de inscripción) y ahora trae la fecha, se CORRIGE la fecha con que
+//    quedó asentado ese traspaso; ver correccionFecha().
 //  - `nota`: el texto de la observación con que se crea la ficha (en vez del de «foto del libro»).
 //  - en `fotos`, un PDF (data:application/pdf) y un `titulo`, que es el nombre con que queda
 //    el documento en la ficha.
@@ -239,6 +241,29 @@ function fechaTraspaso(f, stand, { fechaDocumento, hoyIso }) {
   return [f.traspaso?.fecha, f.fechaIngreso, fechaDocumento, hoyIso].find((x) => esFecha(x) && x <= hoyIso && x >= minimo) || null;
 }
 
+const dma = (iso) => String(iso).split("-").reverse().join("/");
+
+/**
+ * El stand ya figura a nombre de la persona y el archivo trae la fecha de SU traspaso (la de
+ * inscripción en el libro padrón). ¿Hay que corregir la fecha con que quedó asentado?
+ *  - El stand no tenía fecha: se completa.
+ *  - La fecha que tiene es la del traspaso con que llegó (el último tramo del historial termina
+ *    ese mismo día): se corrige el traspaso (la fecha del stand y el cierre del dueño anterior).
+ *  - Cualquier otro caso: no se toca y se avisa la diferencia.
+ * @returns {{fecha:string, antes:string, conTramo:boolean}|{aviso:string}|null}
+ */
+export function correccionFecha(f, stand, hoyIso) {
+  const fecha = f.traspaso?.fecha;
+  if (!esFecha(fecha) || fecha > hoyIso) return null;
+  const antes = esFecha(stand.propietarioDesde) ? stand.propietarioDesde : "";
+  if (antes === fecha) return null;
+  const historial = stand.historial || [];
+  const ultimo = historial[historial.length - 1] || null;
+  if (!antes) return ultimo && esFecha(ultimo.hasta) && ultimo.hasta > fecha ? null : { fecha, antes, conTramo: false };
+  if (ultimo && ultimo.hasta === antes && !(esFecha(ultimo.desde) && fecha < ultimo.desde)) return { fecha, antes, conTramo: true };
+  return { aviso: `En el padrón es suyo desde el ${dma(antes)} y el expediente dice ${dma(fecha)}: no se cambió.` };
+}
+
 /** ¿La ficha indica que esta persona llegó DESPUÉS del dueño actual del stand? */
 function esLlegadaNueva(f, stand, dueno) {
   if (f.traspaso) return true; // el archivo trae el traspaso (expediente de transferencia)
@@ -298,8 +323,20 @@ export async function procesarFichas(lote, estado, { ops, hoyIso, ahora, motivo 
           continue;
         }
         if (stand.propietarioId === id) {
+          const nota = notaCuenta(stand); // antes de guardar la cuenta: después ya coincide
           if (extraCuenta(stand).cuenta) await ops.actualizarStand(codigo, extraCuenta(stand));
-          fila.stands.push({ codigo, accion: "suyo", texto: `Ya figura a su nombre${notaCuenta(stand)}.` });
+          const corr = correccionFecha(f, stand, hoyIso);
+          if (corr?.fecha) {
+            await ops.corregirTraspaso(codigo, { nuevoId: id, fecha: corr.fecha, antes: corr.antes, conTramo: corr.conTramo, motivo: f.traspaso.motivo, documento: f.traspaso.documento, observacion: f.traspaso.observacion });
+            fila.stands.push({
+              codigo, accion: "fecha",
+              texto: corr.conTramo
+                ? `Ya figura a su nombre: la fecha del traspaso se corrige del ${dma(corr.antes)} al ${dma(corr.fecha)}${nota}.`
+                : `Ya figura a su nombre: se completa que es suyo desde el ${dma(corr.fecha)}${nota}.`,
+            });
+            continue;
+          }
+          fila.stands.push({ codigo, accion: "suyo", texto: `Ya figura a su nombre${nota}.${corr?.aviso ? ` ${corr.aviso}` : ""}` });
           continue;
         }
         const dueno = estado.asociados.find((a) => a.id === stand.propietarioId) || null;
@@ -371,6 +408,11 @@ export function opsSimuladas(estado) {
       if (comprador) { if (comprador.estado === "transferido") comprador.estado = "activo"; if (hereda) comprador.numero = hereda; }
       return { hereda, anteriorSale };
     },
+    corregirTraspaso: async (codigo, c) => {
+      const s = stand(codigo);
+      if (c.conTramo && s.historial?.length) s.historial = s.historial.map((h, i) => (i === s.historial.length - 1 ? { ...h, hasta: c.fecha, motivo: c.motivo || h.motivo } : h));
+      s.propietarioDesde = c.fecha;
+    },
     adjuntar: async (id, fotos) => fotos.filter((x) => !yaAdjunta(asociado(id), x)).length,
   };
 }
@@ -388,13 +430,14 @@ export function yaAdjunta(a, foto) {
 
 /** Resumen para la cabecera del informe. */
 export function resumir(filas) {
-  const r = { fichas: filas.length, existentes: 0, nuevas: 0, cambios: 0, traspasos: 0, asignados: 0, conflictos: 0, documentos: 0, errores: 0 };
+  const r = { fichas: filas.length, existentes: 0, nuevas: 0, cambios: 0, traspasos: 0, asignados: 0, fechas: 0, conflictos: 0, documentos: 0, errores: 0 };
   for (const f of filas) {
     if (f.persona?.accion === "existente") r.existentes++;
     if (f.persona?.accion === "creada") r.nuevas++;
     if (f.cambios.length) r.cambios++;
     r.traspasos += f.stands.filter((s) => s.accion === "traspaso").length;
     r.asignados += f.stands.filter((s) => s.accion === "asignado" || s.accion === "creado").length;
+    r.fechas += f.stands.filter((s) => s.accion === "fecha").length;
     r.conflictos += f.stands.filter((s) => s.accion === "conflicto").length;
     r.documentos += f.documentos || 0;
     if (f.error) r.errores++;
