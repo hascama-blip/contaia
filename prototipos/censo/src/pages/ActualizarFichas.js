@@ -6,7 +6,7 @@
 import { html, useState } from "../components/html.js";
 import { CabPagina, Badge, Barra } from "../components/ui.js";
 import { useApp } from "../components/contexto.js";
-import { leerArchivoFichas, procesarFichas, copiarEstado, opsSimuladas, resumir, esPdf, nombreDocumento } from "../lib/actualizarFichas.js";
+import { leerArchivoFichas, procesarFichas, copiarEstado, opsSimuladas, resumir, textoNumeros, esPdf, nombreDocumento } from "../lib/actualizarFichas.js";
 import { aplicarFichas, archivoDesdeDataURL } from "../api/actualizarFichas.js";
 import { MOTIVOS_TRASPASO } from "../config.js";
 import { hoy, ahoraISO, fecha } from "../lib/formato.js";
@@ -26,6 +26,7 @@ export function ActualizarFichas() {
   const [lote, setLote] = useState(null);
   const [error, setError] = useState("");
   const [motivo, setMotivo] = useState(MOTIVOS_TRASPASO[0]);
+  const [numerar, setNumerar] = useState(true); // N° automático a los titulares que llegan sin número
   const [informe, setInforme] = useState(null); // { modo: "revision"|"aplicado", filas }
   const [avance, setAvance] = useState(null);
   const [verFoto, setVerFoto] = useState(null);
@@ -34,10 +35,10 @@ export function ActualizarFichas() {
     return html`<div className="pagina angosta"><div className="aviso aviso-alerta"><span>Esta herramienta es solo para el administrador principal.</span></div></div>`;
   }
 
-  async function revisar(l = lote, m = motivo) {
+  async function revisar(l = lote, m = motivo, n = numerar) {
     if (!l) return;
     const estado = copiarEstado(datos);
-    const filas = await procesarFichas(l, estado, { ops: opsSimuladas(estado), hoyIso: hoy().iso, ahora: ahoraISO(), motivo: m, por: usuario.id });
+    const filas = await procesarFichas(l, estado, { ops: opsSimuladas(estado), hoyIso: hoy().iso, ahora: ahoraISO(), motivo: m, por: usuario.id, numerar: n });
     setInforme({ modo: "revision", filas });
   }
 
@@ -58,13 +59,13 @@ export function ActualizarFichas() {
 
   async function aplicar() {
     const r = resumir(informe.filas);
-    if (!confirm(`Se guardarán los cambios: ${r.existentes} fichas actualizadas, ${r.nuevas} fichas nuevas, ${r.traspasos} traspasos (el dueño anterior queda en el historial)${r.fechas ? `, ${r.fechas} fecha(s) de traspaso corregidas` : ""} y la foto o el PDF de cada ficha como documento. ¿Continuar?`)) return;
+    if (!confirm(`Se guardarán los cambios: ${r.existentes} fichas actualizadas, ${r.nuevas} fichas nuevas, ${r.traspasos} traspasos (el dueño anterior queda en el historial)${r.fechas ? `, ${r.fechas} fecha(s) de traspaso corregidas` : ""}${r.numerados ? `, ${r.numerados === 1 ? "1 titular nuevo recibe" : `${r.numerados} titulares nuevos reciben`} ${textoNumeros(r.numeros)}` : ""} y la foto o el PDF de cada ficha como documento. ¿Continuar?`)) return;
     setAvance({ hechos: 0, total: lote.fichas.length, actual: "" });
     try {
-      const filas = await aplicarFichas(lote, datos, { por: usuario.id, motivo, onAvance: (hechos, total, actual) => setAvance({ hechos, total, actual }) });
+      const filas = await aplicarFichas(lote, datos, { por: usuario.id, motivo, numerar, onAvance: (hechos, total, actual) => setAvance({ hechos, total, actual }) });
       setInforme({ modo: "aplicado", filas });
       const fin = resumir(filas);
-      avisar(fin.errores ? `Terminado con ${fin.errores} error(es): revisa la tabla.` : `Listo: ${fin.existentes} fichas actualizadas, ${fin.nuevas} nuevas y ${fin.traspasos} traspasos${fin.fechas ? `; ${fin.fechas} fecha(s) de traspaso corregidas` : ""}.`, fin.errores ? "error" : "ok");
+      avisar(fin.errores ? `Terminado con ${fin.errores} error(es): revisa la tabla.` : `Listo: ${fin.existentes} fichas actualizadas, ${fin.nuevas} nuevas y ${fin.traspasos} traspasos${fin.fechas ? `; ${fin.fechas} fecha(s) de traspaso corregidas` : ""}${fin.numerados ? `; ${textoNumeros(fin.numeros)} asignado${fin.numerados === 1 ? "" : "s"}` : ""}.`, fin.errores ? "error" : "ok");
     } catch (err) {
       avisar(err?.message || "No se pudo terminar la actualización.", "error");
     } finally {
@@ -88,7 +89,9 @@ export function ActualizarFichas() {
           dueño anterior queda en el historial del stand, igual que con «Registrar venta o traspaso». La foto de cada ficha
           (o el PDF del expediente) queda en los documentos de la persona. Si el archivo trae la fecha y el motivo de un
           traspaso, se usan esos; el motivo de abajo vale para los demás. Si vuelves a cargar un expediente que ya se aplicó, ahora
-          con su fecha de inscripción, se <b>corrige la fecha</b> con que quedó ese traspaso (no se duplica nada).
+          con su fecha de inscripción, se <b>corrige la fecha</b> con que quedó ese traspaso (no se duplica nada). Quien queda como
+          titular de un stand en esta carga y llega <b>sin N°</b> (no heredó el de quien le vendió) recibe el
+          <b> siguiente número</b> del padrón, por orden de fecha de ingreso; la revisión muestra cuál.
         </p>
         <div className="fila-acciones" style=${{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "end" }}>
           <label className="btn btn-ghost" style=${{ cursor: "pointer" }}>
@@ -102,6 +105,11 @@ export function ActualizarFichas() {
               ${MOTIVOS_TRASPASO.map((m) => html`<option key=${m} value=${m}>${m}</option>`)}
             </select>
           </label>
+          <label style=${{ display: "flex", gap: 8, alignItems: "center", minHeight: 44, cursor: "pointer" }}>
+            <input id="fic-numerar" type="checkbox" checked=${numerar} disabled=${!!avance || aplicado}
+              onChange=${(e) => { setNumerar(e.target.checked); revisar(lote, motivo, e.target.checked); }} />
+            <span>Dar N° a los titulares nuevos que lleguen sin número</span>
+          </label>
           ${lote && !aplicado && html`<button className="btn btn-ghost" disabled=${!!avance} onClick=${() => revisar()}>Volver a revisar</button>`}
           ${lote && informe && !aplicado && html`<button className="btn btn-primary" disabled=${!!avance} onClick=${aplicar}>Aplicar actualización</button>`}
         </div>
@@ -113,7 +121,7 @@ export function ActualizarFichas() {
       ${informe && html`
         <div className=${`aviso ${aplicado ? (r.errores ? "aviso-alerta" : "aviso-ok") : "aviso-info"}`} style=${{ marginTop: 16 }}>
           <span><b>${aplicado ? "Actualización guardada." : "Revisión (todavía no se guardó nada)."}</b>
-            ${" "}${r.existentes} ya estaban en el padrón · ${r.nuevas} fichas nuevas (por revisar) · ${r.traspasos} traspasos · ${r.asignados} stands asignados${r.fechas ? ` · ${r.fechas} fecha(s) de traspaso corregidas` : ""}
+            ${" "}${r.existentes} ya estaban en el padrón · ${r.nuevas} fichas nuevas (por revisar) · ${r.traspasos} traspasos · ${r.asignados} stands asignados${r.fechas ? ` · ${r.fechas} fecha(s) de traspaso corregidas` : ""}${r.numerados ? ` · ${r.numerados === 1 ? `1 titular nuevo ${aplicado ? "recibió" : "recibe"}` : `${r.numerados} titulares nuevos ${aplicado ? "recibieron" : "reciben"}`} ${textoNumeros(r.numeros)}` : ""}
             ${r.conflictos ? ` · ${r.conflictos} stands para revisar a mano` : ""} · ${r.documentos} documentos (foto o PDF) ${aplicado ? "adjuntados" : "por adjuntar"}${r.errores ? ` · ${r.errores} con error` : ""}.</span>
         </div>
         <div className="card" style=${{ marginTop: 12 }}>
@@ -134,6 +142,8 @@ export function ActualizarFichas() {
                       <span className="muted">DNI ${f.ficha.dni || "—"}${f.ficha.numero ? ` · N° ${f.ficha.numero} en la ficha` : " · sin N° en la ficha"}</span><br />
                       ${f.persona?.accion === "existente" && html`<${Badge} tono="ok">Ya está (por ${f.persona.por})<//> ${!String(f.persona.id).startsWith("nuevo_") && html`<a href=${`#ficha-${f.persona.id}`}>${f.persona.etiqueta}</a>`}`}
                       ${f.persona?.accion === "creada" && html`<${Badge} tono="alerta">${aplicado ? "Ficha nueva" : "Se crea"} (por revisar)<//> ${aplicado && html`<a href=${`#ficha-${f.persona.id}`}>abrir</a>`}`}
+                      ${f.numeroNuevo && html`<div style=${{ marginTop: 4 }}><${Badge} tono="ok">${aplicado ? "Recibió" : "Recibe"} el N° ${f.numeroNuevo}<//></div>`}
+                      ${f.sinNumero && html`<div className="muted" style=${{ marginTop: 4 }}>${f.persona?.accion === "existente" ? "Sigue" : "Queda"} sin N° · <a href="#numerar">numerar a los sin N°</a></div>`}
                       ${f.error && html`<div className="aviso aviso-peligro" style=${{ marginTop: 6 }}><span>${f.error}</span></div>`}
                     </td>
                     <td>

@@ -122,7 +122,7 @@ export function Numerar() {
         <div id="num-ultima" className="card card-pad" style=${{ marginTop: 16, display: "grid", gap: 10 }}>
           <div style=${{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
             <span><b>Última numeración:</b> ${ultima.filas.length} asociado${ultima.filas.length === 1 ? "" : "s"} el ${fecha(ultima.fecha)}
-              ${" "}(N° ${ultima.filas[0].numero}${ultima.filas.length > 1 ? ` al ${ultima.filas[ultima.filas.length - 1].numero}` : ""}).</span>
+              ${" "}(N° ${ultima.filas[0].numero}${ultima.filas.length > 1 ? ` al ${ultima.filas[ultima.filas.length - 1].numero}` : ""})${ultima.filas[0].numeroAsignado.modo === "fichas" ? ", al cargar fichas o expedientes" : ""}.</span>
             <span style=${{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               ${caps.descargas && html`<button className="btn btn-ghost" disabled=${!!avance} onClick=${bajarUltima}>Descargar la lista (CSV)</button>`}
               <button id="num-deshacer" className="btn btn-ghost" disabled=${!!avance} onClick=${deshacer}>Deshacer esta numeración</button>

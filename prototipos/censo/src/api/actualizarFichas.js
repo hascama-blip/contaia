@@ -7,6 +7,7 @@ import { standsPorAsociado } from "../lib/padron.js";
 import { ahoraISO, hoy } from "../lib/formato.js";
 import { transferirStand, corregirFechaTraspaso } from "./stands.js";
 import { subirDocumentos } from "./documentos.js";
+import { aplicarNumeracion } from "./numeracion.js";
 
 const EXTENSION = { "image/png": "png", "application/pdf": "pdf" };
 
@@ -23,9 +24,9 @@ export function archivoDesdeDataURL(dataURL, nombre) {
 /**
  * @param {{fichas, fechaDocumento}} lote
  * @param {{asociados, stands}} datos   lo que muestra el portal ahora
- * @param {{ por, motivo, onAvance }} op
+ * @param {{ por, motivo, numerar, onAvance }} op   `numerar`: N° automático a los titulares que llegan sin número
  */
-export async function aplicarFichas(lote, datos, { por, motivo, onAvance } = {}) {
+export async function aplicarFichas(lote, datos, { por, motivo, numerar = true, onAvance } = {}) {
   const estado = copiarEstado(datos);
   // Tras cada cambio se relee del servidor lo que se tocó: el paso siguiente decide con datos al día.
   const refrescarAsociado = async (id) => {
@@ -73,6 +74,13 @@ export async function aplicarFichas(lote, datos, { por, motivo, onAvance } = {})
       await refrescarAsociado(c.nuevoId);
       await refrescarAsociado(anteriorId);
     },
+    // Mismo guardado que «Numerar a los que no tienen N°»: relee cada ficha, no repite números y deja
+    // en `numeroAsignado` cómo lo recibió (modo "fichas"); la tanda se puede deshacer desde esa pantalla.
+    numerar: async (plan) => {
+      const r = await aplicarNumeracion(plan, { asociados: estado.asociados, por, orden: "ingreso", modo: "fichas" });
+      for (const x of r.asignados) await refrescarAsociado(x.id);
+      return r.asignados;
+    },
     adjuntar: async (id, fotos) => {
       const a = estado.asociados.find((x) => x.id === id);
       const actuales = a?.documentos || [];
@@ -84,5 +92,5 @@ export async function aplicarFichas(lote, datos, { por, motivo, onAvance } = {})
       return r.subidos;
     },
   };
-  return procesarFichas(lote, estado, { ops, hoyIso: hoy().iso, ahora: ahoraISO(), motivo, por, onAvance });
+  return procesarFichas(lote, estado, { ops, hoyIso: hoy().iso, ahora: ahoraISO(), motivo, por, numerar, onAvance });
 }

@@ -26,8 +26,15 @@
 //  - `nota`: el texto de la observación con que se crea la ficha (en vez del de «foto del libro»).
 //  - en `fotos`, un PDF (data:application/pdf) y un `titulo`, que es el nombre con que queda
 //    el documento en la ficha.
+//
+// N° automático (opción `numerar`, activa por defecto): quien queda registrado como titular de un
+// stand EN ESTA CARGA (traspaso, stand libre o stand nuevo), con una ficha que no trae N°, y al
+// terminar sigue sin N° (no heredó el del vendedor), recibe el siguiente al mayor N° del padrón;
+// ver numerarNuevos(). Quien ya tenía su stand de una carga anterior no se numera aquí: para esos
+// está «Numerar a los que no tienen N°».
 import { normalizar, nombreCompleto, tieneNumero, standsPorAsociado, existeStand, galeriaDeCodigo, etiquetaNumero, DUENO_ASOCIACION } from "./padron.js";
 import { numeroAHeredar } from "./propietarios.js";
+import { numerosUsados, siguienteNumero, fechaReferencia } from "./numeracion.js";
 import { LISTAS } from "../config.js";
 
 export const TIPO_ARCHIVO = "censo-fichas-libro";
@@ -210,12 +217,13 @@ export function cambiosParaExistente(a, f, { asociados }) {
 }
 
 /** Ficha completa para una persona que no está en el padrón (queda «por revisar»). */
-export function fichaNuevaDesde(f, { asociados, fechaDocumento, ahora, por }) {
+export function fichaNuevaDesde(f, { asociados, fechaDocumento, ahora, por, numerar = false }) {
   const numeroLibre = f.numero && !asociados.some((x) => tieneNumero(x) && normalizar(x.numero) === normalizar(f.numero)) ? f.numero : "";
   const dudas = f.dudas.length ? ` Lecturas dudosas: ${f.dudas.join("; ")}.` : "";
+  const pedirNumero = !numeroLibre && !(numerar && !f.numero); // con N° automático no hace falta pedirlo
   const nota = f.nota
     ? `${f.nota}${dudas}`
-    : `Ficha creada desde la foto de la ficha del libro de padrón${fechaDocumento ? ` (${fechaDocumento.split("-").reverse().join("/")})` : ""}. Revisar con la foto adjunta.${numeroLibre ? "" : " Completar el N° de asociado."}${dudas}`;
+    : `Ficha creada desde la foto de la ficha del libro de padrón${fechaDocumento ? ` (${fechaDocumento.split("-").reverse().join("/")})` : ""}. Revisar con la foto adjunta.${pedirNumero ? " Completar el N° de asociado." : ""}${dudas}`;
   const celular = dig(f.celular);
   return {
     numero: numeroLibre, nombres: t(f.nombres), apellidoPaterno: t(f.apellidoPaterno), apellidoMaterno: t(f.apellidoMaterno),
@@ -274,19 +282,65 @@ function esLlegadaNueva(f, stand, dueno) {
 
 const describir = (a, stand) => (a ? `${nombreCompleto(a)} (${etiquetaNumero(a)})` : stand?.deAsociacion ? DUENO_ASOCIACION : "sin ficha");
 
+/** Acciones con las que un stand queda a nombre de la persona en esta carga. */
+const LLEGA = new Set(["traspaso", "asignado", "creado"]);
+const vigente = (a) => Boolean(a) && !["transferido", "fallecido", "inactivo"].includes(a.estado);
+
+/**
+ * N° automático para quienes quedaron registrados como titulares en esta carga y siguen sin N°.
+ * Entra la ficha que no trae N° («S/N-…» del libro tampoco entra: es lo que dice el libro), cuya
+ * persona está vigente, recibió al menos un stand en esta carga y lo conserva. Orden: la fecha en
+ * que entró al padrón (ingreso; si no, desde cuándo es suyo el stand) y, a igual fecha, el orden
+ * en que se procesaron las fichas. Números: consecutivos desde el siguiente al mayor usado alguna
+ * vez; los que están en uso se saltan. Deja en cada fila `numeroNuevo`.
+ */
+async function numerarNuevos(filas, estado, ops) {
+  const mapa = standsPorAsociado(estado.stands);
+  const candidatos = [];
+  filas.forEach((fila, i) => {
+    const id = fila.persona?.id;
+    const a = id ? estado.asociados.find((x) => x.id === id) : null;
+    if (!a || fila.ficha.numero || tieneNumero(a) || !vigente(a)) return;
+    if (!fila.stands.some((s) => LLEGA.has(s.accion))) return;
+    const suyos = mapa.get(id) || [];
+    if (!suyos.length || candidatos.some((c) => c.id === id)) return;
+    candidatos.push({ id, fila, i, antes: t(a.numero), ref: fechaReferencia(a, suyos) });
+  });
+  if (!candidatos.length) return;
+  candidatos.sort((x, y) => (x.ref.fecha || "9999").localeCompare(y.ref.fecha || "9999") || x.i - y.i);
+  const usados = numerosUsados(estado.asociados);
+  let n = siguienteNumero(estado.asociados);
+  for (const c of candidatos) {
+    while (usados.has(n)) n++;
+    c.numero = n;
+    usados.add(n);
+    n++;
+  }
+  try {
+    const hechos = await ops.numerar(candidatos.map(({ id, numero, antes, ref }) => ({ id, numero, antes, ref })));
+    for (const c of candidatos) {
+      const h = (hechos || []).find((x) => x.id === c.id);
+      if (h) c.fila.numeroNuevo = String(h.numero);
+    }
+  } catch (e) {
+    for (const c of candidatos) c.fila.avisos.push(`No se pudo asignar el N° automático (${e?.message || e}): asígnalo con «Numerar a los que no tienen N°».`);
+  }
+}
+
 /**
  * Procesa el lote. `ops` hace los cambios (simulados o reales) y mantiene `estado` al día.
  * @param {{fichas, fechaDocumento}} lote
  * @param {{asociados: object[], stands: object[]}} estado   copia de trabajo (se modifica)
- * @param {{ ops, hoyIso, ahora, motivo, por, onAvance }} op
+ * @param {{ ops, hoyIso, ahora, motivo, por, numerar, onAvance }} op
+ *   `numerar` (por defecto sí): N° automático a los titulares que llegan sin número.
  * @returns {Promise<object[]>} una fila de informe por ficha
  */
-export async function procesarFichas(lote, estado, { ops, hoyIso, ahora, motivo = "Compraventa", por = null, onAvance } = {}) {
+export async function procesarFichas(lote, estado, { ops, hoyIso, ahora, motivo = "Compraventa", por = null, numerar = true, onAvance } = {}) {
   const filas = [];
   const orden = ordenarFichas(lote.fichas);
   for (const [i, f] of orden.entries()) {
     onAvance?.(i + 1, orden.length, nombreDeFicha(f));
-    const fila = { ficha: f, nombre: nombreDeFicha(f), persona: null, cambios: [], diferencias: [], stands: [], documentos: 0, avisos: [...f.dudas], error: null };
+    const fila = { ficha: f, nombre: nombreDeFicha(f), persona: null, cambios: [], diferencias: [], stands: [], documentos: 0, avisos: [...f.dudas], error: null, numeroNuevo: null, sinNumero: false };
     filas.push(fila);
     try {
       // 1) La persona
@@ -300,7 +354,7 @@ export async function procesarFichas(lote, estado, { ops, hoyIso, ahora, motivo 
         fila.cambios = cambios; fila.diferencias = diferencias;
         if (Object.keys(parcial).length) await ops.actualizar(id, parcial);
       } else {
-        const datos = fichaNuevaDesde(f, { asociados: estado.asociados, fechaDocumento: lote.fechaDocumento, ahora, por });
+        const datos = fichaNuevaDesde(f, { asociados: estado.asociados, fechaDocumento: lote.fechaDocumento, ahora, por, numerar: numerar && Boolean(ops.numerar) });
         id = await ops.crear(datos);
         fila.persona = { id, accion: "creada", por: null, etiqueta: datos.numero ? `N° ${datos.numero}` : "sin N° (completar)" };
         if (f.numero && !datos.numero) fila.avisos.push(`El N° ${f.numero} de la ficha ya lo tiene otro asociado: se creó sin N°.`);
@@ -375,6 +429,14 @@ export async function procesarFichas(lote, estado, { ops, hoyIso, ahora, motivo 
       fila.error = e?.errores ? Object.values(e.errores).join(" ") : e?.message || String(e);
     }
   }
+
+  // 4) N° automático a los titulares que llegaron sin número (al final: ya se sabe quién heredó uno)
+  if (numerar && ops.numerar) await numerarNuevos(filas, estado, ops);
+  const mapa = standsPorAsociado(estado.stands);
+  for (const fila of filas) {
+    const a = fila.persona?.id ? estado.asociados.find((x) => x.id === fila.persona.id) : null;
+    fila.sinNumero = Boolean(a && vigente(a) && !tieneNumero(a) && (mapa.get(a.id) || []).length);
+  }
   return filas;
 }
 
@@ -413,6 +475,7 @@ export function opsSimuladas(estado) {
       if (c.conTramo && s.historial?.length) s.historial = s.historial.map((h, i) => (i === s.historial.length - 1 ? { ...h, hasta: c.fecha, motivo: c.motivo || h.motivo } : h));
       s.propietarioDesde = c.fecha;
     },
+    numerar: async (plan) => plan.map((p) => { asociado(p.id).numero = String(p.numero); return { id: p.id, numero: String(p.numero) }; }),
     adjuntar: async (id, fotos) => fotos.filter((x) => !yaAdjunta(asociado(id), x)).length,
   };
 }
@@ -430,8 +493,10 @@ export function yaAdjunta(a, foto) {
 
 /** Resumen para la cabecera del informe. */
 export function resumir(filas) {
-  const r = { fichas: filas.length, existentes: 0, nuevas: 0, cambios: 0, traspasos: 0, asignados: 0, fechas: 0, conflictos: 0, documentos: 0, errores: 0 };
+  const r = { fichas: filas.length, existentes: 0, nuevas: 0, cambios: 0, traspasos: 0, asignados: 0, fechas: 0, conflictos: 0, documentos: 0, errores: 0, numerados: 0, numeros: [], sinNumero: 0 };
   for (const f of filas) {
+    if (f.numeroNuevo) { r.numerados++; r.numeros.push(f.numeroNuevo); }
+    if (f.sinNumero) r.sinNumero++;
     if (f.persona?.accion === "existente") r.existentes++;
     if (f.persona?.accion === "creada") r.nuevas++;
     if (f.cambios.length) r.cambios++;
@@ -442,5 +507,16 @@ export function resumir(filas) {
     r.documentos += f.documentos || 0;
     if (f.error) r.errores++;
   }
+  r.numeros.sort((a, b) => Number(a) - Number(b));
   return r;
+}
+
+/** "el N° 556", "los N° 556 y 557" o "los N° 556 al 560" (consecutivos); si no, la lista. */
+export function textoNumeros(numeros) {
+  const n = numeros.map(Number);
+  if (!n.length) return "";
+  if (n.length === 1) return `el N° ${n[0]}`;
+  if (n.length === 2) return `los N° ${n[0]} y ${n[1]}`;
+  const seguidos = n.every((x, i) => i === 0 || x === n[i - 1] + 1);
+  return seguidos ? `los N° ${n[0]} al ${n[n.length - 1]}` : `los N° ${n.slice(0, -1).join(", ")} y ${n[n.length - 1]}`;
 }

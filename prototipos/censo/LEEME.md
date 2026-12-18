@@ -202,6 +202,14 @@ claude.ai (base de datos, archivos, usuario, avisos en vivo) para correr el port
   `numeroAsignado: { numero, fecha, modo: "numeracion", orden, antes, referencia, origen, lote, por }` (se ve junto al
   N° en la ficha) y la última tanda se puede descargar en CSV y **deshacer** (`deshacerNumeracion`: vuelve a lo que
   tenía quien conserva ese N°).
+- **N° automático al cargar fichas o expedientes** (casilla "Dar N° a los titulares nuevos que lleguen sin número",
+  marcada por defecto en "Actualizar con fichas del libro"; `numerarNuevos` en `src/lib/actualizarFichas.js`): quien
+  queda como titular de un stand en esa carga (traspaso, stand libre o stand nuevo), con una ficha que no trae N°, y
+  al terminar sigue sin N° (no heredó el del vendedor) recibe el siguiente al mayor N° del padrón. Orden: fecha de
+  ingreso (si falta, desde cuándo es suyo el stand) y, a igual fecha, el orden de proceso de las fichas. La revisión
+  muestra el N° antes de guardar. Se guarda con `aplicarNumeracion` (`modo: "fichas"`), así que la tanda aparece como
+  "Última numeración" y se puede deshacer. No entran: las fichas que traen N° o "S/N-…" (es lo que dice el libro) ni
+  quien ya tenía su stand de una carga anterior (para esos, "Numerar a los sin N°").
 - **Relación del padrón (PDF)**: toda extracción masiva del padrón genera además el listado con la estructura del
   Registro de Padrón de Asociados en hojas sueltas (`src/lib/relacionPadron.js`, A4 horizontal): encabezado de la
   Asociación en cada hoja y las columnas N° ord. · N° cód. asoc. · N° folio · fecha de ingreso · cant. stand · N° stand

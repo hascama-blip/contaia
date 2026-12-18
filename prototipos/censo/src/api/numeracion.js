@@ -11,10 +11,11 @@ import { ahoraISO, hoy } from "../lib/formato.js";
  * ya tiene N° (se lo pusieron mientras tanto) se salta, y si el N° previsto ya está en uso toma
  * el siguiente libre.
  * @param {{ id:string, numero:number, ref?:{fecha:string, origen:string} }[]} filas  las marcadas del plan
- * @param {{ asociados: object[], por: string|null, orden?: string, onAvance?: Function }} op
+ * @param {{ asociados: object[], por: string|null, orden?: string, modo?: "numeracion"|"fichas", onAvance?: Function }} op
+ *   `modo`: "numeracion" (la herramienta) o "fichas" (N° automático al cargar fichas o expedientes).
  * @returns {Promise<{ lote:string, asignados:{id:string, numero:string}[], saltados:{id:string, motivo:string}[] }>}
  */
-export async function aplicarNumeracion(filas, { asociados, por = null, orden = "ingreso", onAvance } = {}) {
+export async function aplicarNumeracion(filas, { asociados, por = null, orden = "ingreso", modo = "numeracion", onAvance } = {}) {
   const ahora = ahoraISO(), hoyIso = hoy().iso;
   const usados = numerosUsados(asociados);
   const asignados = [], saltados = [];
@@ -35,7 +36,7 @@ export async function aplicarNumeracion(filas, { asociados, por = null, orden = 
     const numero = String(n);
     await db.actualizarAsociado(f.id, {
       numero, numeroDesde: hoyIso,
-      numeroAsignado: { numero, fecha: hoyIso, modo: "numeracion", orden, antes: String(a.numero || "").trim(), referencia: f.ref?.fecha || "", origen: f.ref?.origen || "", lote: ahora, por: por || null },
+      numeroAsignado: { numero, fecha: hoyIso, modo, orden, antes: String(a.numero || "").trim(), referencia: f.ref?.fecha || "", origen: f.ref?.origen || "", lote: ahora, por: por || null },
       actualizadoAt: ahoraISO(), actualizadoPor: por || null,
     });
     asignados.push({ id: f.id, numero });
