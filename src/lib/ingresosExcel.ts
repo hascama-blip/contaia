@@ -52,7 +52,7 @@ export async function excelIngresos(e: ResultadoEmpresa): Promise<Buffer> {
   const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: salida, useStyles: true, useSharedStrings: false });
 
   const ws = wb.addWorksheet("Resumen") as unknown as WS;
-  ws.columns = [{ width: 34 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 14 }, { width: 12 }, { width: 14 }, { width: 14 }, { width: 14 }, { width: 16 }, { width: 16 }, { width: 46 }, { width: 26 }];
+  ws.columns = [{ width: 34 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 14 }, { width: 12 }, { width: 14 }, { width: 14 }, { width: 14 }, { width: 16 }, { width: 16 }, { width: 46 }, { width: 26 }, { width: 16 }, { width: 16 }, { width: 20 }];
   const linea = (v: (string | number)[], estilo?: Partial<ExcelJS.Font>, numeros: number[] = []) => { const row = ws.addRow(v); if (estilo) row.font = estilo; for (const k of numeros) row.getCell(k).numFmt = NUM; row.commit(); };
   const ROJO = { bold: true, color: { argb: "FFB91C1C" } };
   linea([`Ingresos contables (cuenta 70) vs Detalle SIRE — ${e.empresa}`], { bold: true, size: 14 });
@@ -67,15 +67,24 @@ export async function excelIngresos(e: ResultadoEmpresa): Promise<Buffer> {
   linea(["IGV de lo que falta registrar", r.igvFaltaRegistrar], undefined, [2]); linea(["Total de lo que falta registrar", r.totalFaltaRegistrar], undefined, [2]);
   if (r.otros) { linea(["Otros movimientos de la cuenta (no son comprobantes)", r.otros]); linea(["Importe de esos movimientos (Haber − Debe)", r.baseOtros], undefined, [2]); }
   linea([]);
-  titulos(ws, ["Mes", "Comprob. contabilidad", "Valor venta contabilidad", "Comprob. SIRE", "Valor venta SIRE", "Diferencia", "Conciliados", "Dif. de monto", "Solo contabilidad", "Sin SIRE", "FALTAN REGISTRAR", "Valor venta por registrar", "Situación del SIRE", "SIRE guardado el (hora de Lima)"]);
+  titulos(ws, ["Mes", "Comprob. contabilidad", "Valor venta de los comprobantes leídos", "Comprob. SIRE", "Valor venta SIRE", "Diferencia (total del mes − SIRE)", "Conciliados", "Dif. de monto", "Solo contabilidad", "Sin SIRE", "FALTAN REGISTRAR", "Valor venta por registrar", "Situación del SIRE", "SIRE guardado el (hora de Lima)", "Total del Mes · Debe (reporte)", "Total del Mes · Haber (reporte)", "Total del mes en el sistema contable (Haber − Debe)"]);
+  const T = { nC: 0, bC: 0, nS: 0, bS: 0, dif: 0, ok: 0, dm: 0, sc: 0, ss: 0, fr: 0, bf: 0, debe: 0, haber: 0, neto: 0 };
   for (const m of c.porMes) {
     const hay = m.sire === "ok" || m.sire === "sin-movimiento";
-    const row = ws.addRow([m.mes, m.nContable, m.baseContable, hay ? m.nSire : "", hay ? m.baseSire : "", hay ? m.diferencia : "", m.ok, m.difMonto, m.soloContable, m.sinSire, m.faltaRegistrar, m.baseFalta, `${SITUACION[m.sire] ?? m.sire}${m.nota ? ` · ${m.nota}` : ""}`, m.origen === "subido" ? "Subido en este envío" : fechaHora(m.guardado)]);
-    for (const k of [3, 5, 6, 12]) row.getCell(k).numFmt = NUM;
+    const row = ws.addRow([m.mes, m.nContable, m.baseContable, hay ? m.nSire : "", hay ? m.baseSire : "", m.difTotal ?? "", m.ok, m.difMonto, m.soloContable, m.sinSire, m.faltaRegistrar, m.baseFalta, `${SITUACION[m.sire] ?? m.sire}${m.nota ? ` · ${m.nota}` : ""}`, m.origen === "subido" ? "Subido en este envío" : fechaHora(m.guardado), m.debePdf ?? "", m.haberPdf ?? "", m.netoPdf ?? ""]);
+    for (const k of [3, 5, 6, 12, 15, 16, 17]) row.getCell(k).numFmt = NUM;
     if (!hay) row.getCell(13).font = ROJO;
     if (m.faltaRegistrar) row.getCell(11).font = ROJO;
+    if (m.difTotal != null && Math.abs(m.difTotal) > 1) row.getCell(6).font = ROJO;
     row.commit();
+    T.nC += m.nContable; T.bC += m.baseContable; T.ok += m.ok; T.dm += m.difMonto; T.sc += m.soloContable; T.ss += m.sinSire; T.fr += m.faltaRegistrar; T.bf += m.baseFalta;
+    T.debe += m.debePdf ?? 0; T.haber += m.haberPdf ?? 0; T.neto += m.netoPdf ?? m.baseContable;
+    if (hay) { T.nS += m.nSire; T.bS += m.baseSire; T.dif += m.difTotal ?? 0; }
   }
+  const p2 = (n: number) => Math.round(n * 100) / 100;
+  const tot = ws.addRow(["TOTAL", T.nC, p2(T.bC), T.nS, p2(T.bS), p2(T.dif), T.ok, T.dm, T.sc, T.ss, T.fr, p2(T.bf), "", "", p2(T.debe), p2(T.haber), p2(T.neto)]);
+  for (const k of [3, 5, 6, 12, 15, 16, 17]) tot.getCell(k).numFmt = NUM;
+  tot.font = { bold: true }; tot.commit();
   if (c.avisos.length) { linea([]); linea(["Avisos"], { bold: true }); for (const a of c.avisos) linea([a]); }
   linea([]); linea(["Este análisis no consulta SUNAT: usa el Detalle SIRE guardado en la fecha que indica cada mes. Para actualizar un mes: Detalle SIRE → marcar «Refrescar» → Extraer, y volver a analizar."], { italic: true, color: { argb: "FF64748B" } });
   linea([`Archivos: ${e.archivos.join(" · ")}`.slice(0, 2000)]);

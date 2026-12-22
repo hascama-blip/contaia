@@ -210,6 +210,27 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
     reconocidos, movimientos sin documento y «muchos sin emparejar en los dos lados». La pantalla muestra junto a cada
     comprobante cómo figura en el reporte contable. Probado: 8 comprobaciones + 6 formas de línea; el PDF real de SLM da lo
     mismo que antes. ⚠️ Si RTP sigue igual tras desplegar: pedir una página de su PDF o la captura de esos avisos.
+  · **CAUSA REAL de los «faltan registrar» falsos (RTP: 11,698; en julio se reconocían 3,135 de 4,979) y lector POR POSICIÓN**:
+    en el PDF cada registro es UNA línea y cada dato está en su columna, pero la GLOSA se ve recortada y su texto completo
+    sigue en el archivo: si es larga («REVISION TECNICA VEHICULAR…», «ORDEN DE COMPRA N-…»; las cortas tipo
+    «FT F007-0013960 /VTA-1» no) se monta sobre las columnas Anexo y Documento, y `pdftotext -layout` revuelve el código del
+    comprobante con esa glosa (los importes sí salían: iban a «Otros movimientos»). Además la hora de Fec. Reg. se monta
+    sobre el inicio de la glosa (por eso el texto en líneas daba dos líneas por registro). Ahora el lector principal es
+    `leerMovimientosPalabras(paginasBBox(buf))`: `pdftotext -bbox` (pdfLayout.ts, por flujo; 1,000 págs = 6 s y 60 MB de
+    salida) da cada palabra con su caja; se agrupan por fila (misma altura) y, **como pidió el dueño, para el cruce SOLO
+    cuentan las columnas de la derecha**: Documento (palabras en su columna, de letra más chica que la del registro; si no,
+    la que tenga forma de comprobante), Fec. Doc., Debe y Haber (importe por su borde derecho: antes del título «Haber» =
+    Debe). La glosa no decide nada. `leerMovimientosCuenta` (texto en líneas) queda de respaldo: se usa solo si la lectura
+    por posición no cuadra con los «Total del Mes» (`ingresosEntrada.ts`). Medidas del reporte real (puntos): Mes 27.7 ·
+    Sub 40.6 · Comp 60 · Sec 84 · fecha 106.6 + hora 147.8 · glosa desde 145.6 · Documento 330 · Fec. Doc. 387.6 · Debe
+    termina en 513 · Haber en 574.5 (títulos: Debe 476–496, Haber 535–559).
+  · **Total del mes del sistema contable vs SIRE** (pedido del dueño): `ResumenMes.debePdf/haberPdf/netoPdf` = el «Total del
+    Mes» que imprime el reporte, y `difTotal` = ese neto − valor de venta del SIRE; columnas Debe · Haber · Total sistema
+    contable · Total SIRE · Diferencia y fila de totales, en pantalla y en la hoja Resumen del Excel.
+    Dato real de RTP julio-2026: reporte Debe 22,101.94 / Haber 364,376.45 (neto 342,274.51) vs SIRE 342,274.46.
+    Probado: lector por posición = lector de texto en el PDF real de SLM (396 movimientos iguales, 7 totales) + glosa larga
+    montada sobre Documento (7 comprobaciones); ruta 16; PDF de 1,000 páginas = 10.7 s y 417 MB.
+    ⚠️ Falta confirmarlo con el PDF real de RTP (no se tiene): tras desplegar, julio debe dar ~4,979 comprobantes.
 - **Empresas de SIMULACIÓN** (`src/lib/demo.ts`, `demoRutas.ts`, panel `DemoSupremo.tsx` en Supremo,
   `/api/demo`): 4 empresas ficticias (RUC 20 sana, RUC 20 con riesgos, RUC 10 con negocio, RUC 10
   sin negocio) con datos en todos los módulos (SUNAT, SIRE resumen/detalle/estado, buzón, DJ mensual
