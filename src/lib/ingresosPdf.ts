@@ -43,50 +43,68 @@ export interface LecturaMovimientos {
 const RE_INICIO = /^\s*(\d{1,2})\s+(\d{2})\s+(\d{3,6})\s+(\d{3,6})(\d{2}\/\d{2}\/\d{4})\s*(.*)$/;
 const RE_HORA = /\d{1,2}:\d{2}:\d{2}\s*[ap]\.?\s?m\.?/gi;
 const RE_MONTO_FIN = /(?:(-?[\d,]*\d\.\d{2})\s+)?(-?[\d,]*\d\.\d{2})\s*$/;
+// Código de comprobante del sistema contable: prefijo (BV boleta, FT factura, CC/NC nota de crédito, ND…) + serie de 4 + número.
+const RE_DOC = /^(?:BV|FT|CC|NC|ND|FA|BO|TK)[A-Z0-9]{4}\d{1,8}$/;
+const RE_DOC_FIN = /((?:BV|FT|CC|NC|ND|FA|BO|TK)[A-Z0-9]{4}\d{1,8})$/;
 
 /** Lee el texto del PDF de movimientos por cuenta. */
 export function leerMovimientosCuenta(texto: string): LecturaMovimientos {
   const out: LecturaMovimientos = { empresa: "", titulo: "", anio: 0, mesIni: 0, mesFin: 0, paginas: 0, cuentas: [], movimientos: [], totales: [], avisos: [] };
   let cuenta = "", mesSeccion = 0, pagina = 0, colDebe = -1, colHaber = -1;
-  let abierto: { m: RegExpExecArray; lineas: string[]; pagina: number; colDebe: number; colHaber: number } | null = null;
+  let abierto: { m: RegExpExecArray; lineas: { txt: string; colDebe: number; colHaber: number }[]; pagina: number } | null = null;
   const suma = new Map<string, { debe: number; haber: number }>();
   let sinMonto = 0;
 
   const cerrar = () => {
     const r = abierto; abierto = null;
     if (!r) return;
-    const [, mes, sub, comp, sec, fecReg, glosa1] = r.m;
+    const [, mes, sub, comp, sec, fecReg] = r.m;
     // Línea con el importe: la última del registro que termina en un número con 2 decimales.
-    let debe = 0, haber = 0, documento = "", fecDoc = "", glosa2 = "", anexo = "", hallado = false;
-    for (let i = r.lineas.length - 1; i >= 0 && !hallado; i--) {
-      const l = r.lineas[i];
-      const mm = RE_MONTO_FIN.exec(l);
-      if (!mm) continue;
-      hallado = true;
-      const antes = l.slice(0, mm.index);
-      // Fecha del documento = la última fecha antes del importe; el documento, la palabra anterior.
-      const sinHoras = antes.replace(RE_HORA, (x) => " ".repeat(x.length));
-      const fechas = Array.from(sinHoras.matchAll(/\d{2}\/\d{2}\/\d{4}/g));
-      const f = i === 0 ? fechas.filter((x) => (x.index ?? 0) > l.indexOf(fecReg)).pop() : fechas.pop();
-      if (f) {
-        fecDoc = iso(f[0]);
-        const previo = sinHoras.slice(i === 0 ? l.indexOf(fecReg) + fecReg.length : 0, f.index).trim().split(/\s+/).filter(Boolean);
-        documento = previo.pop() ?? "";
-        if (previo.length && /^\d{8,11}$/.test(previo[previo.length - 1])) anexo = previo.pop()!;
-        glosa2 = previo.join(" ");
-      }
-      if (mm[1] !== undefined) { debe = num(mm[1]); haber = num(mm[2]); }
-      else {
-        const v = num(mm[2]), fin = l.trimEnd().length;
-        // Debe u Haber según la columna donde termina el importe (los títulos están alineados a la derecha).
-        const esDebe = r.colDebe > 0 && r.colHaber > 0 ? Math.abs(fin - r.colDebe) < Math.abs(fin - r.colHaber) : /^(CC|NC)/i.test(documento);
-        if (esDebe) debe = v; else haber = v;
-      }
+    let debe = 0, haber = 0, hallado = false;
+    const cuerpo: string[] = []; // el registro sin su cabecera (mes…fecha de registro), sin horas y sin el importe
+    for (let i = r.lineas.length - 1; i >= 0; i--) {
+      const l = r.lineas[i].txt;
+      const desde = i === 0 ? l.indexOf(fecReg) + fecReg.length : 0;
+      const mm = hallado ? null : RE_MONTO_FIN.exec(l);
+      if (mm && mm.index >= desde) {
+        hallado = true;
+        if (mm[1] !== undefined && mm.index + l.slice(mm.index).indexOf(mm[1]) >= desde) { debe = num(mm[1]); haber = num(mm[2]); }
+        else {
+          const v = num(mm[2]), fin = l.trimEnd().length, cd = r.lineas[i].colDebe, ch = r.lineas[i].colHaber;
+          // Debe u Haber según la columna donde termina el importe (los títulos están alineados a la derecha).
+          if (cd > 0 && ch > 0 ? Math.abs(fin - cd) < Math.abs(fin - ch) : false) debe = v; else haber = v;
+        }
+        cuerpo.unshift(l.slice(desde, mm.index));
+      } else cuerpo.unshift(l.slice(desde));
     }
     if (!hallado) { sinMonto++; return; }
+    // Documento, fecha del documento, anexo y glosa: se buscan en TODO el registro, no en una posición fija (según
+    // el ancho de las columnas el PDF reparte el registro en una o dos líneas, y la glosa puede quedar pegada al documento).
+    const tk = cuerpo.join(" ").replace(RE_HORA, " ").split(/\s+/).filter(Boolean);
+    const esFecha = (t: string) => /^\d{2}\/\d{2}\/\d{4}$/.test(t);
+    let iF = -1; for (let i = tk.length - 1; i >= 0; i--) if (esFecha(tk[i])) { iF = i; break; }
+    const fecDoc = iF >= 0 ? iso(tk[iF]) : "";
+    let iD = -1, documento = "";
+    if (iF > 0 && RE_DOC.test(tk[iF - 1].toUpperCase())) iD = iF - 1;                                  // lo normal: justo antes de su fecha
+    if (iD < 0) iD = tk.findIndex((t) => RE_DOC.test(t.toUpperCase()));                               // en otra parte del registro
+    if (iD >= 0) documento = tk[iD];
+    else {
+      const pegado = tk.findIndex((t) => RE_DOC_FIN.test(t.toUpperCase()));                           // glosa pegada al documento
+      const partido = tk.findIndex((t, i) => i + 1 < tk.length && RE_DOC.test((t + tk[i + 1]).toUpperCase())); // documento en dos partes
+      if (pegado >= 0) { const m2 = RE_DOC_FIN.exec(tk[pegado].toUpperCase())!; documento = m2[1]; tk[pegado] = tk[pegado].slice(0, tk[pegado].length - m2[1].length); }
+      else if (partido >= 0) { documento = tk[partido] + tk[partido + 1]; tk.splice(partido, 2, ""); }
+      else if (iF > 0 && !esFecha(tk[iF - 1])) { iD = iF - 1; documento = tk[iD]; }                   // otro tipo de documento: el que está antes de su fecha
+    }
+    if (iD >= 0) tk[iD] = "";
+    const resto = tk.filter((t) => t && !esFecha(t));
+    const iA = resto.findIndex((t) => /^\d{8,11}$/.test(t));
+    const anexo = iA >= 0 ? resto.splice(iA, 1)[0] : "";
+    // Sin títulos de columna (texto sin maquetar): la nota de crédito va al Debe.
+    const sinColumnas = !(r.lineas[0].colDebe > 0 && r.lineas[0].colHaber > 0);
+    if (sinColumnas && haber && !debe && /^(CC|NC)/i.test(documento)) { debe = haber; haber = 0; }
     const mov: MovCuenta = {
       cuenta, mes: Number(mes) || mesSeccion, sub, comp, sec, fecReg: iso(fecReg),
-      glosa: `${glosa1} ${glosa2}`.replace(/\s+/g, " ").trim(), anexo, documento: documento.toUpperCase(), fecDoc: fecDoc || iso(fecReg), debe, haber, pagina: r.pagina,
+      glosa: resto.join(" ").replace(/\s+/g, " ").trim(), anexo, documento: documento.toUpperCase(), fecDoc: fecDoc || iso(fecReg), debe, haber, pagina: r.pagina,
     };
     out.movimientos.push(mov);
     const k = `${cuenta}|${mesSeccion || mov.mes}`;
@@ -97,11 +115,12 @@ export function leerMovimientosCuenta(texto: string): LecturaMovimientos {
   for (const linea of texto.split(/\r?\n/)) {
     if (!linea.trim()) continue;
     const pag = /\bPag\.\s+(\d+)\s*$/.exec(linea);
-    if (pag) { cerrar(); pagina = Number(pag[1]); out.paginas++; if (!out.empresa) out.empresa = linea.slice(0, pag.index).trim(); continue; }
-    if (/\bDebe\b/.test(linea) && /\bHaber\b/.test(linea) && /Documento|Glosa/.test(linea)) { cerrar(); colDebe = linea.indexOf("Debe") + 4; colHaber = linea.indexOf("Haber") + 5; continue; }
-    if (/MOVIMIENTOS ACUMULADO|Moneda (Nacional|Extranjera)/i.test(linea) || /^\s*(Fecha|Hora)\s*:/.test(linea)) { cerrar(); continue; }
+    // Los encabezados de página NO cierran el registro abierto: si el salto de página cae en medio, sigue en la otra.
+    if (pag) { pagina = Number(pag[1]); out.paginas++; if (!out.empresa) out.empresa = linea.slice(0, pag.index).trim(); continue; }
+    if (/\bDebe\b/.test(linea) && /\bHaber\b/.test(linea) && /Documento|Glosa/.test(linea)) { colDebe = linea.indexOf("Debe") + 4; colHaber = linea.indexOf("Haber") + 5; continue; }
+    if (/MOVIMIENTOS ACUMULADO|Moneda (Nacional|Extranjera)/i.test(linea) || /^\s*(Fecha|Hora)\s*:/.test(linea)) continue;
     const tit = /^\s*([A-ZÁÉÍÓÚ]+)(?:\s+A\s+([A-ZÁÉÍÓÚ]+))?\s+(20\d{2})\b/.exec(linea);
-    if (tit && mesDe(tit[1])) { cerrar(); if (!out.anio) { out.titulo = linea.replace(/\s+(Fecha|Hora)\s*:.*$/, "").trim(); out.anio = Number(tit[3]); out.mesIni = mesDe(tit[1]); out.mesFin = mesDe(tit[2] ?? tit[1]) || out.mesIni; } continue; }
+    if (tit && mesDe(tit[1])) { if (!out.anio) { out.titulo = linea.replace(/\s+(Fecha|Hora)\s*:.*$/, "").trim(); out.anio = Number(tit[3]); out.mesIni = mesDe(tit[1]); out.mesFin = mesDe(tit[2] ?? tit[1]) || out.mesIni; } continue; }
     const c = /^\s*CUENTA\s*:\s*(\d+)\s*-?\s*(.*)$/i.exec(linea);
     if (c) { cerrar(); cuenta = c[1]; mesSeccion = 0; if (!out.cuentas.some((x) => x.cuenta === cuenta)) out.cuentas.push({ cuenta, nombre: c[2].trim() }); continue; }
     const ms = /^\s*MES\s*:\s*([A-Za-zÁÉÍÓÚáéíóú]+)/.exec(linea);
@@ -117,8 +136,8 @@ export function leerMovimientosCuenta(texto: string): LecturaMovimientos {
     }
     if (/TOTAL (MOVIMIENTO CUENTA|GENERAL DE MOVIMIENTOS)|^\s*SALDO/i.test(linea)) { cerrar(); continue; }
     const ini = RE_INICIO.exec(linea);
-    if (ini) { cerrar(); abierto = { m: ini, lineas: [linea], pagina, colDebe, colHaber }; continue; }
-    if (abierto) (abierto as { lineas: string[] }).lineas.push(linea);
+    if (ini) { cerrar(); abierto = { m: ini, lineas: [{ txt: linea, colDebe, colHaber }], pagina }; continue; }
+    if (abierto) (abierto as { lineas: { txt: string; colDebe: number; colHaber: number }[] }).lineas.push({ txt: linea, colDebe, colHaber });
   }
   cerrar();
   if (!out.anio) { const a = out.movimientos.find((m) => m.fecReg)?.fecReg.slice(0, 4); out.anio = Number(a) || 0; }
@@ -297,6 +316,45 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
   const sueltos = new Map<string, string>();
   for (const [k] of docs) if (enSire.has(k)) usados.add(k);
   for (const [k, d] of docs) { if (enSire.has(k)) continue; const alt = porSerieNumero(d.serie, d.numero, usados); if (alt) { usados.add(alt); sueltos.set(k, alt); } }
+
+  // RESCATE: lo que sigue suelto en los dos lados se empareja cuando el documento contable TERMINA en la serie y el
+  // número del comprobante del SIRE y el valor de venta es el mismo. Cubre un documento leído con otro formato
+  // (prefijo distinto, texto pegado, número con otros ceros) sin arriesgar cruces falsos.
+  const rescatados = new Set<string>();
+  const libresPorNumero = new Map<string, string[]>();
+  for (const [k, sx] of enSire) { if (usados.has(k) || !sx.c.numero) continue; libresPorNumero.set(sx.c.numero, [...(libresPorNumero.get(sx.c.numero) ?? []), k]); }
+  const alnum = (t: string) => t.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const rescatar = (documento: string, base: number): string | undefined => {
+    const D = alnum(documento);
+    const cola = /\d+$/.exec(D)?.[0] ?? "";
+    for (let i = 0; i < cola.length; i++) {
+      const numero = cola.slice(i).replace(/^0+/, "");
+      if (!numero || (i > 0 && cola[i] === "0")) continue;
+      for (const k of libresPorNumero.get(numero) ?? []) {
+        if (usados.has(k)) continue;
+        const c = enSire.get(k)!.c, serie = alnum(c.serie);
+        if (!serie || !new RegExp(`${serie}0*${numero}$`).test(D)) continue;
+        const v = valorSire(c), sinT = !c.tipoDoc || c.tipoDoc === "0";
+        if (Math.abs(v - base) <= TOLERANCIA_INGRESO || (sinT && Math.abs(Math.abs(v) - Math.abs(base)) <= TOLERANCIA_INGRESO)) return k;
+      }
+    }
+    return undefined;
+  };
+  if (libresPorNumero.size) {
+    for (const [k, d] of docs) { if (enSire.has(k) || sueltos.has(k)) continue; const alt = rescatar(d.documento, d.base); if (alt) { usados.add(alt); sueltos.set(k, alt); rescatados.add(k); } }
+    // También los movimientos cuyo documento no se reconoció como comprobante.
+    const crudos = new Map<string, MovCuenta[]>();
+    for (const m of otros) if (m.documento) crudos.set(m.documento, [...(crudos.get(m.documento) ?? []), m]);
+    for (const [doc, ms] of crudos) {
+      const base = r2(ms.reduce((a, m) => a + m.haber - m.debe, 0));
+      const alt = rescatar(doc, base);
+      if (!alt) continue;
+      const c = enSire.get(alt)!.c, k = `x|${doc}`;
+      usados.add(alt); sueltos.set(k, alt); rescatados.add(k);
+      docs.set(k, { tipo: c.tipoDoc, serie: c.serie, numero: c.numero, documento: doc, fecha: ms[0].fecDoc || ms[0].fecReg, mes: ms[0].mes, base, glosa: ms[0].glosa, lineas: ms.length });
+      for (const m of ms) otros.splice(otros.indexOf(m), 1);
+    }
+  }
   for (const [k, d] of docs) {
     const kSire = enSire.has(k) ? k : sueltos.get(k);
     const s = kSire ? enSire.get(kSire) : undefined;
@@ -316,7 +374,8 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
       const perReg = `${anio}${String(d.mes).padStart(2, "0")}`;
       const notas: string[] = [];
       if (base.estado === "dif-monto") notas.push(Math.abs(Math.abs(d.base) - Math.abs(v)) <= TOLERANCIA_INGRESO ? "Mismo importe con signo contrario (revisar si es nota de crédito)." : `Contabilidad ${d.base.toFixed(2)} vs SIRE ${v.toFixed(2)}.`);
-      if (porNumero) notas.push(`En el SIRE figura con tipo de comprobante «${(s.c.tipoDoc || "0").padStart(2, "0")}»: se emparejó por serie y número.`);
+      if (rescatados.has(k)) notas.push(`Emparejado por serie, número e importe: en contabilidad el documento figura como «${d.documento}».`);
+      else if (porNumero) notas.push(`En el SIRE figura con tipo de comprobante «${(s.c.tipoDoc || "0").padStart(2, "0")}»: se emparejó por serie y número.`);
       if (d.mes && perReg !== s.periodo) notas.push(`Registrado en ${MESES_ES[d.mes - 1] ?? d.mes} y en el SIRE de ${MESES_ES[Number(s.periodo.slice(4)) - 1] ?? s.periodo}.`);
       if (d.lineas > 1) notas.push(`${d.lineas} líneas en la cuenta 70 (sumadas).`);
       base.obs = notas.join(" ");
@@ -330,14 +389,24 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
     }
     filas.push(base);
   }
+  // Comprobantes que el reporte trae en OTRA cuenta (no la 70): no se cruzan, pero si el SIRE los tiene se dice dónde están.
+  const enOtraCuenta = new Map<string, string>();
+  for (const m of lect.movimientos) {
+    if (m.cuenta.startsWith("70") || !m.documento) continue;
+    const p = partirDocumento(m.documento);
+    if (p?.tipo) enOtraCuenta.set(claveDe(p.tipo, p.serie, p.numero), m.cuenta);
+  }
+  let enOtra = 0;
   // Lo que está en el SIRE y NO en contabilidad: falta registrar.
   for (const [k, s] of enSire) {
     if (usados.has(k)) continue;
     const v = valorSire(s.c);
+    const otra = enOtraCuenta.get(k);
+    if (otra) enOtra++;
     filas.push({
       estado: "falta-registrar", tipo: s.c.tipoDoc, serie: s.c.serie, numero: s.c.numero, documento: "", fechaContable: "", mesRegistro: 0, baseContable: null, glosa: "", lineas: 0,
       periodoSire: s.periodo, fechaSire: s.c.fecha, rucCliente: s.c.rucContraparte, cliente: s.c.razonSocial, baseSire: v, igvSire: firmado(s.c, s.c.igv), totalSire: firmado(s.c, s.c.total),
-      diferencia: r2(-v), obs: "Está en el SIRE y no en la cuenta 70 del PDF.",
+      diferencia: r2(-v), obs: otra ? `Está en el reporte contable, pero en la cuenta ${otra} (no en la 70).` : "Está en el SIRE y no en la cuenta 70 del PDF.",
     });
   }
   const orden = (f: FilaIngreso) => `${f.periodoSire || `${anio}${String(f.mesRegistro).padStart(2, "0")}`}|${f.tipo.padStart(2, "0")}|${f.serie}|${f.numero.padStart(10, "0")}`;
@@ -370,6 +439,14 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
   const sinDatos = sire.filter((s) => s.estado === "falta" || s.estado === "incompleto" || s.estado === "ilegible");
   if (sinDatos.length) avisos.unshift(`Falta el Detalle SIRE de ventas de ${sinDatos.length} mes(es): ${sinDatos.map((s) => MESES_ES[Number(s.periodo.slice(4)) - 1] ?? s.periodo).join(", ")}. Los comprobantes de esos meses no se pudieron verificar.`);
   if (!cuentasVenta.length) avisos.unshift("El PDF no trae la cuenta 70 (Ventas).");
+  if (enOtra) avisos.push(`${enOtra} de los comprobantes que «faltan registrar» SÍ están en el reporte, pero en otra cuenta que no es la 70 (ver la observación de cada uno).`);
+  // Señales de un problema de LECTURA del documento (no de contabilidad): se muestran con ejemplos para poder ubicarlo.
+  const raros = otros.filter((m) => m.documento);
+  if (raros.length) avisos.push(`${raros.length} movimiento(s) de la cuenta 70 traen un documento que no se reconoció como comprobante (p. ej. ${Array.from(new Set(raros.map((m) => `«${m.documento}»`))).slice(0, 5).join(", ")}): están en «Otros movimientos».`);
+  const sinDoc = otros.length - raros.length;
+  if (sinDoc > 0) avisos.push(`${sinDoc} movimiento(s) de la cuenta 70 no traen documento: están en «Otros movimientos».`);
+  const nSolo = cuenta("solo-contable").length;
+  if (nSolo >= 20 && falta.length >= 20 && Math.min(nSolo, falta.length) * 20 >= docs.size) avisos.push(`Hay muchos comprobantes sin emparejar en los DOS lados (${nSolo} solo en contabilidad y ${falta.length} solo en el SIRE): revisa si la serie o el número se escriben distinto en contabilidad. Ejemplos de contabilidad: ${cuenta("solo-contable").slice(0, 4).map((f) => `«${f.documento}»`).join(", ")}.`);
   return {
     empresa: lect.empresa, titulo: lect.titulo, anio, cuentas: cuentasVenta, filas, porMes, otros,
     resumen: {

@@ -199,6 +199,17 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
     hoy), «SIRE más antiguo» por empresa, y lo mismo en el Excel. El análisis NO consulta SUNAT: para actualizar un mes hay
     que extraerlo en Detalle SIRE con «Refrescar» (en «Rango de meses» lo ya guardado no se vuelve a pedir; ahora lo dice
     con su fecha). Probado: 7 + 7 comprobaciones nuevas, 13 + 16 anteriores sin cambios.
+  · **Comprobante que SÍ está en contabilidad y salía «falta registrar»** (RTP: 11,698 por registrar; ejemplo «FTE00121944»
+    = factura E001-21944, que en el SIRE figura igual): con las formas de línea conocidas el código se lee bien, así que la
+    causa exacta en el PDF de RTP NO se pudo ver (no se tiene ese PDF). Se reforzó por tres lados: (a) el documento ya no se
+    toma de una posición fija: se busca en TODO el registro (`RE_DOC` = prefijo BV/FT/CC/NC/ND/FA/BO/TK + serie de 4 +
+    número), también pegado a la glosa o al anexo (`RE_DOC_FIN`), partido en dos palabras o en otra línea que el importe, y
+    un salto de página ya no corta el registro; (b) **rescate** en `conciliarIngresos`: lo suelto en ambos lados se empareja
+    si el documento contable TERMINA en serie + número del SIRE y el valor de venta es el mismo (también los movimientos de
+    «Otros»), con la observación «Emparejado por serie, número e importe»; (c) avisos de lectura con EJEMPLOS: documentos no
+    reconocidos, movimientos sin documento y «muchos sin emparejar en los dos lados». La pantalla muestra junto a cada
+    comprobante cómo figura en el reporte contable. Probado: 8 comprobaciones + 6 formas de línea; el PDF real de SLM da lo
+    mismo que antes. ⚠️ Si RTP sigue igual tras desplegar: pedir una página de su PDF o la captura de esos avisos.
 - **Empresas de SIMULACIÓN** (`src/lib/demo.ts`, `demoRutas.ts`, panel `DemoSupremo.tsx` en Supremo,
   `/api/demo`): 4 empresas ficticias (RUC 20 sana, RUC 20 con riesgos, RUC 10 con negocio, RUC 10
   sin negocio) con datos en todos los módulos (SUNAT, SIRE resumen/detalle/estado, buzón, DJ mensual
