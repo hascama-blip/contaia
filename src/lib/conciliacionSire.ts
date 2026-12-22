@@ -251,7 +251,8 @@ export async function leerSire(buf: Buffer, nombreArchivo: string, nArchivo: num
     if (/\.(txt|csv)$/i.test(nombre)) partes.push({ nombre, rows: filasTexto(data.toString("utf8")) });
     else {
       const hojas = await hojasXlsx(data);
-      for (const h of hojas) partes.push({ nombre: hojas.length > 1 ? `${nombre} · ${h.hoja}` : nombre, rows: h.rows });
+      // El Excel de Detalle SIRE trae otra hoja con los NO INCLUIDOS / EXCLUIDOS (rechazados): no son parte del SIRE.
+      for (const h of hojas) { if (/no incluid|excluid/i.test(h.hoja)) continue; partes.push({ nombre: hojas.length > 1 ? `${nombre} · ${h.hoja}` : nombre, rows: h.rows }); }
     }
   };
   if (esZipContenedor(buf, nombreArchivo)) {

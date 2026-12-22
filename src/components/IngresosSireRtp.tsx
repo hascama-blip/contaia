@@ -1,0 +1,241 @@
+"use client";
+
+import { useState } from "react";
+
+// Ingresos contables (reporte "Movimientos acumulado por cuentas", cuenta 70 · Ventas) vs Detalle SIRE de ventas
+// de TODOS los meses. Se sube un ZIP con todo o varios archivos; cada empresa se reconoce por su nombre.
+// El informe termina con los comprobantes que FALTAN REGISTRAR (están en el SIRE y no en contabilidad).
+
+interface Fila { estado: string; tipo: string; serie: string; numero: string; documento: string; fechaContable: string; mesRegistro: number; baseContable: number | null; periodoSire: string; fechaSire: string; rucCliente: string; cliente: string; baseSire: number | null; igvSire: number | null; totalSire: number | null; diferencia: number | null; obs: string }
+interface Lista { total: number; filas: Fila[] }
+interface Mes { periodo: string; mes: string; sire: string; nota: string; nContable: number; baseContable: number; nSire: number; baseSire: number; diferencia: number; ok: number; difMonto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFalta: number }
+interface Empresa {
+  clave: string; empresa: string; ruc: string; clienteId: string | null; archivos: string[]; sireSubido: number; sireGuardado: number; titulo: string; anio: number; cuentas: string[]; avisos: string[]; otros: number;
+  resumen: { comprobantesContable: number; baseContable: number; comprobantesSire: number; baseSire: number; ok: number; difMonto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFaltaRegistrar: number; igvFaltaRegistrar: number; totalFaltaRegistrar: number; otros: number; baseOtros: number; lecturaCuadra: boolean; paginas: number };
+  porMes: Mes[]; diferencias: Lista; soloContable: Lista; faltan: Lista;
+}
+interface Resultado { archivos: number; avisos: string[]; empresas: Empresa[]; descarga: { nombre: string; tipo: string; b64: string } }
+
+const S = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString("es-PE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const N = (n: number) => n.toLocaleString("es-PE");
+const dmy = (f: string) => (/^\d{4}-\d{2}-\d{2}/.test(f) ? `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}` : f || "—");
+const TIPO: Record<string, string> = { "1": "Factura", "3": "Boleta", "7": "N. crédito", "8": "N. débito" };
+const MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Set", "Oct", "Nov", "Dic"];
+const per = (p: string) => (/^\d{6}$/.test(p) ? `${MESES[Number(p.slice(4)) - 1]} ${p.slice(0, 4)}` : "—");
+const SIT: Record<string, { t: string; c: string }> = {
+  ok: { t: "SIRE disponible", c: "bg-emerald-100 text-emerald-800" }, "sin-movimiento": { t: "SIRE sin movimiento", c: "bg-slate-100 text-slate-600" },
+  falta: { t: "Falta el SIRE", c: "bg-red-100 text-red-700" }, incompleto: { t: "SIRE incompleto", c: "bg-red-100 text-red-700" }, ilegible: { t: "SIRE ilegible", c: "bg-red-100 text-red-700" },
+};
+
+function Tabla({ lista, modo }: { lista: Lista; modo: "faltan" | "contable" | "dif" }) {
+  if (!lista.total) return null;
+  return (
+    <>
+      <div className="sin-barra max-h-80 overflow-auto rounded-lg border border-slate-200">
+        <table className="min-w-full text-[12px]">
+          <thead className="sticky top-0 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+            <tr>
+              <th className="px-2 py-1.5 text-left">Comprobante</th>
+              {modo !== "faltan" && <><th className="px-2 py-1.5 text-left">Fecha contable</th><th className="px-2 py-1.5 text-right">Valor venta contable</th></>}
+              {modo !== "contable" && <><th className="px-2 py-1.5 text-left">SIRE</th><th className="px-2 py-1.5 text-left">Cliente</th><th className="px-2 py-1.5 text-right">Valor venta SIRE</th></>}
+              {modo === "faltan" && <><th className="px-2 py-1.5 text-right">IGV</th><th className="px-2 py-1.5 text-right">Total</th></>}
+              {modo === "dif" && <th className="px-2 py-1.5 text-right">Diferencia</th>}
+              {modo !== "faltan" && <th className="px-2 py-1.5 text-left">Observación</th>}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {lista.filas.map((f, i) => (
+              <tr key={i}>
+                <td className="whitespace-nowrap px-2 py-1 font-medium text-slate-800">{TIPO[f.tipo] ?? `Tipo ${f.tipo}`} {f.serie}-{f.numero}</td>
+                {modo !== "faltan" && <><td className="px-2 py-1 text-slate-600">{dmy(f.fechaContable)}</td><td className="px-2 py-1 text-right tabular-nums">{S(f.baseContable)}</td></>}
+                {modo !== "contable" && <><td className="whitespace-nowrap px-2 py-1 text-slate-600">{dmy(f.fechaSire)} · {per(f.periodoSire)}</td><td className="px-2 py-1 text-slate-600">{f.rucCliente ? `${f.rucCliente} · ` : ""}{f.cliente || "—"}</td><td className="px-2 py-1 text-right tabular-nums">{S(f.baseSire)}</td></>}
+                {modo === "faltan" && <><td className="px-2 py-1 text-right tabular-nums">{S(f.igvSire)}</td><td className="px-2 py-1 text-right tabular-nums">{S(f.totalSire)}</td></>}
+                {modo === "dif" && <td className="px-2 py-1 text-right font-semibold tabular-nums text-amber-700">{S(f.diferencia)}</td>}
+                {modo !== "faltan" && <td className="px-2 py-1 text-slate-500">{f.obs}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {lista.total > lista.filas.length && <p className="mt-1 text-[11px] text-slate-500">Se muestran los primeros {N(lista.filas.length)} de {N(lista.total)}. La lista completa está en el Excel.</p>}
+    </>
+  );
+}
+
+export default function IngresosSireRtp() {
+  const [archivos, setArchivos] = useState<File[]>([]);
+  const [res, setRes] = useState<Resultado | null>(null);
+  const [sel, setSel] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [avisosError, setAvisosError] = useState<string[]>([]);
+
+  async function analizar(lista: File[]) {
+    if (!lista.length) return;
+    setBusy(true); setError(null); setAvisosError([]); setRes(null);
+    try {
+      const fd = new FormData();
+      lista.forEach((f) => fd.append("archivo", f));
+      const r = await fetch("/api/analisis-compras/ingresos", { method: "POST", body: fd });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { setError(d.error ?? `No se pudo analizar (respuesta ${r.status}). Si el archivo es muy grande, súbelo por partes.`); setAvisosError(d.avisos ?? []); return; }
+      setRes(d); setSel(0);
+    } catch { setError("Se cortó la conexión mientras se analizaba. Vuelve a intentarlo; si el PDF es muy grande, súbelo en un ZIP."); }
+    finally { setBusy(false); }
+  }
+
+  function descargar() {
+    if (!res?.descarga) return;
+    const bin = atob(res.descarga.b64); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([u8], { type: res.descarga.tipo }));
+    const a = document.createElement("a"); a.href = url; a.download = res.descarga.nombre; a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  const e = res?.empresas?.[sel];
+  const mesesSin = e ? e.porMes.filter((m) => m.sire !== "ok" && m.sire !== "sin-movimiento") : [];
+  const pesoMb = archivos.reduce((a, f) => a + f.size, 0) / 1024 / 1024;
+
+  return (
+    <div className="card space-y-4 p-5">
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="mr-auto min-w-[16rem] flex-1">
+          <h2 className="font-semibold text-slate-800">Ingresos contables (cuenta 70) vs Detalle SIRE</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Sube el reporte <strong>«Movimientos acumulado por cuentas»</strong> de la cuenta 70 · Ventas que imprime el sistema contable (PDF, aunque tenga más de mil hojas, o su Excel).
+            Puedes subir <strong>varios archivos a la vez o un ZIP con todo</strong>, de una o varias empresas: cada uno se reconoce por el nombre de la empresa que trae.
+            Cada comprobante se busca en el <strong>Detalle SIRE de ventas de todos los meses</strong> del reporte: el que ya extrajiste en{" "}
+            <a href="/herramientas/detalle-sire" target="_blank" rel="noopener" className="font-semibold text-brand-600 hover:underline">Detalle SIRE</a>{" "}
+            (usa «Rango de meses») o los Excel del SIRE que subas en el mismo envío. Se compara el <strong>valor de venta sin IGV</strong> y el informe termina con los comprobantes que <strong>faltan registrar</strong>.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <label className={`cursor-pointer text-sm ${archivos.length ? "btn-ghost" : "btn-primary"} ${busy ? "pointer-events-none opacity-50" : ""}`}>
+            {busy ? "Analizando…" : archivos.length ? "Cambiar archivos" : "⬆ Subir PDF, Excel o ZIP"}
+            <input type="file" multiple accept=".pdf,.xlsx,.xlsm,.zip,.txt,.csv" className="hidden"
+              onChange={(ev) => { const f = ev.target.files; if (f && f.length) { const n = Array.from(f); setArchivos(n); void analizar(n); } ev.currentTarget.value = ""; }} />
+          </label>
+          {archivos.length > 0 && <button className="btn-ghost text-sm" disabled={busy} onClick={() => analizar(archivos)}>↻ Volver a analizar</button>}
+          {res?.descarga && <button className="btn-primary text-sm" onClick={descargar}>⬇ {res.empresas.length > 1 ? "Informes (ZIP)" : "Informe en Excel"}</button>}
+        </div>
+      </div>
+
+      {archivos.length > 0 && (
+        <div className="flex flex-wrap gap-2 text-xs">
+          {archivos.slice(0, 12).map((f) => <span key={f.name} className="rounded-full bg-slate-100 px-3 py-1 text-slate-600">{f.name}</span>)}
+          {archivos.length > 12 && <span className="px-1 py-1 text-slate-400">y {archivos.length - 12} más</span>}
+          <span className="px-1 py-1 text-slate-400">{pesoMb.toFixed(1)} MB</span>
+        </div>
+      )}
+      {busy && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">Leyendo los archivos y cruzando con el SIRE… Un PDF de mil hojas puede tardar uno o dos minutos; no cierres la página.</p>}
+      {error && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}{avisosError.length > 0 && <ul className="mt-1 list-disc pl-5 text-xs">{avisosError.map((a) => <li key={a}>{a}</li>)}</ul>}</div>}
+
+      {res && (
+        <>
+          {res.avisos.length > 0 && <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800"><ul className="list-disc pl-4">{res.avisos.map((a) => <li key={a}>{a}</li>)}</ul></div>}
+
+          {res.empresas.length > 1 && (
+            <div className="sin-barra overflow-auto rounded-lg border border-slate-200">
+              <table className="min-w-full text-[12px]">
+                <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                  <tr><th className="px-2 py-1.5 text-left">Empresa</th><th className="px-2 py-1.5 text-right">Comprob. contables</th><th className="px-2 py-1.5 text-right">Comprob. SIRE</th><th className="px-2 py-1.5 text-right">Conciliados</th><th className="px-2 py-1.5 text-right">Dif. monto</th><th className="px-2 py-1.5 text-right">Solo contab.</th><th className="px-2 py-1.5 text-right">Faltan registrar</th><th className="px-2 py-1.5 text-left">SIRE</th></tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {res.empresas.map((x, i) => {
+                    const sin = x.porMes.filter((m) => m.sire !== "ok" && m.sire !== "sin-movimiento").length;
+                    return (
+                      <tr key={x.clave} className={`cursor-pointer ${i === sel ? "bg-brand-50" : "hover:bg-slate-50"}`} onClick={() => setSel(i)}>
+                        <td className="px-2 py-1.5 font-medium text-slate-800">{x.empresa}{x.ruc && <span className="ml-1 font-normal text-slate-400">{x.ruc}</span>}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{N(x.resumen.comprobantesContable)}</td><td className="px-2 py-1.5 text-right tabular-nums">{N(x.resumen.comprobantesSire)}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums text-emerald-700">{N(x.resumen.ok)}</td><td className="px-2 py-1.5 text-right tabular-nums">{N(x.resumen.difMonto)}</td><td className="px-2 py-1.5 text-right tabular-nums">{N(x.resumen.soloContable)}</td>
+                        <td className={`px-2 py-1.5 text-right font-semibold tabular-nums ${x.resumen.faltaRegistrar ? "text-red-700" : "text-slate-400"}`}>{N(x.resumen.faltaRegistrar)}</td>
+                        <td className="px-2 py-1.5">{sin ? <span className="rounded bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700">Falta en {sin} mes(es)</span> : <span className="rounded bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">Completo</span>}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {e && (
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-base font-semibold text-slate-800">{e.empresa}{e.ruc && <span className="ml-2 text-sm font-normal text-slate-400">RUC {e.ruc}</span>}</h3>
+                <p className="text-xs text-slate-500">
+                  {e.titulo || `Año ${e.anio}`}{e.resumen.paginas ? ` · ${N(e.resumen.paginas)} página(s)` : ""} · cuenta {e.cuentas.join(", ") || "70"} ·{" "}
+                  <span className={e.resumen.lecturaCuadra ? "font-semibold text-emerald-700" : "font-semibold text-red-700"}>{e.resumen.lecturaCuadra ? "lectura comprobada con los «Total del Mes» del reporte" : "la lectura NO coincide con todos los totales del reporte (ver avisos)"}</span>
+                  {" · SIRE: "}{e.sireGuardado} mes(es) de Detalle SIRE{e.sireSubido ? ` y ${e.sireSubido} subido(s)` : ""}
+                  {!e.clienteId && <span className="font-semibold text-amber-700"> · la empresa no está en Clientes</span>}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+                {[
+                  { t: "Comprobantes en contabilidad", v: N(e.resumen.comprobantesContable), s: `S/ ${S(e.resumen.baseContable)}`, c: "text-slate-800" },
+                  { t: "Comprobantes en el SIRE", v: N(e.resumen.comprobantesSire), s: `S/ ${S(e.resumen.baseSire)}`, c: "text-slate-800" },
+                  { t: "Conciliados", v: N(e.resumen.ok), s: `${N(e.resumen.difMonto)} con diferencia de monto`, c: "text-emerald-700" },
+                  { t: "Solo en contabilidad", v: N(e.resumen.soloContable), s: e.resumen.sinSire ? `${N(e.resumen.sinSire)} sin SIRE del mes` : "no están en el SIRE", c: "text-blue-700" },
+                  { t: "Faltan registrar", v: N(e.resumen.faltaRegistrar), s: `S/ ${S(e.resumen.baseFaltaRegistrar)} sin IGV`, c: e.resumen.faltaRegistrar ? "text-red-700" : "text-emerald-700" },
+                ].map((k) => (
+                  <div key={k.t} className="rounded-lg border border-slate-200 p-3">
+                    <div className="text-[11px] uppercase tracking-wide text-slate-500">{k.t}</div>
+                    <div className={`text-xl font-bold tabular-nums ${k.c}`}>{k.v}</div>
+                    <div className="text-[11px] text-slate-500">{k.s}</div>
+                  </div>
+                ))}
+              </div>
+
+              {e.avisos.length > 0 && <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800"><ul className="list-disc pl-4">{e.avisos.map((a) => <li key={a}>{a}</li>)}</ul></div>}
+              {mesesSin.length > 0 && e.clienteId && (
+                <p className="text-xs text-slate-600">
+                  Para completar: <a className="font-semibold text-brand-600 hover:underline" target="_blank" rel="noopener" href={`/herramientas/detalle-sire?cliente=${e.clienteId}&tab=ventas&periodo=${mesesSin[0].periodo}`}>extrae en Detalle SIRE (ventas) los meses que faltan →</a> y pulsa «Volver a analizar».
+                </p>
+              )}
+
+              <div className="sin-barra overflow-auto rounded-lg border border-slate-200">
+                <table className="min-w-full text-[12px]">
+                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                    <tr><th className="px-2 py-1.5 text-left">Mes</th><th className="px-2 py-1.5 text-right">Comprob. contab.</th><th className="px-2 py-1.5 text-right">Valor venta contab.</th><th className="px-2 py-1.5 text-right">Comprob. SIRE</th><th className="px-2 py-1.5 text-right">Valor venta SIRE</th><th className="px-2 py-1.5 text-right">Diferencia</th><th className="px-2 py-1.5 text-right">Concil.</th><th className="px-2 py-1.5 text-right">Dif.</th><th className="px-2 py-1.5 text-right">Solo contab.</th><th className="px-2 py-1.5 text-right">Faltan registrar</th><th className="px-2 py-1.5 text-left">SIRE del mes</th></tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {e.porMes.map((m) => {
+                      const hay = m.sire === "ok" || m.sire === "sin-movimiento";
+                      return (
+                        <tr key={m.periodo}>
+                          <td className="px-2 py-1 font-medium text-slate-800">{m.mes}</td>
+                          <td className="px-2 py-1 text-right tabular-nums">{N(m.nContable)}</td><td className="px-2 py-1 text-right tabular-nums">{S(m.baseContable)}</td>
+                          <td className="px-2 py-1 text-right tabular-nums">{hay ? N(m.nSire) : "—"}</td><td className="px-2 py-1 text-right tabular-nums">{hay ? S(m.baseSire) : "—"}</td>
+                          <td className={`px-2 py-1 text-right tabular-nums ${hay && Math.abs(m.diferencia) > 0.1 ? "font-semibold text-amber-700" : ""}`}>{hay ? S(m.diferencia) : "—"}</td>
+                          <td className="px-2 py-1 text-right tabular-nums text-emerald-700">{N(m.ok)}</td><td className="px-2 py-1 text-right tabular-nums">{N(m.difMonto)}</td><td className="px-2 py-1 text-right tabular-nums">{N(m.soloContable + m.sinSire)}</td>
+                          <td className={`px-2 py-1 text-right font-semibold tabular-nums ${m.faltaRegistrar ? "text-red-700" : "text-slate-400"}`}>{N(m.faltaRegistrar)}</td>
+                          <td className="px-2 py-1"><span className={`rounded px-2 py-0.5 text-[10px] font-bold ${SIT[m.sire]?.c ?? ""}`}>{SIT[m.sire]?.t ?? m.sire}</span>{m.nota && <span className="ml-1 text-[11px] text-slate-400">{m.nota}</span>}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {e.diferencias.total > 0 && <div><h4 className="mb-1 text-sm font-semibold text-amber-700">Con diferencia de monto ({N(e.diferencias.total)})</h4><Tabla lista={e.diferencias} modo="dif" /></div>}
+              {e.soloContable.total > 0 && <div><h4 className="mb-1 text-sm font-semibold text-blue-700">Solo en contabilidad, no están en el SIRE ({N(e.soloContable.total)})</h4><Tabla lista={e.soloContable} modo="contable" /></div>}
+              {e.otros > 0 && <p className="text-xs text-slate-500">{N(e.otros)} movimiento(s) de la cuenta no son comprobantes de venta (ajustes u otros): están en la hoja «Otros movimientos» del Excel.</p>}
+
+              {/* Al final: lo que falta registrar en contabilidad */}
+              <div className={`rounded-lg border p-3 ${e.faltan.total ? "border-red-200 bg-red-50/40" : "border-emerald-200 bg-emerald-50/50"}`}>
+                <h4 className={`text-sm font-semibold ${e.faltan.total ? "text-red-700" : "text-emerald-800"}`}>
+                  {e.faltan.total ? `Comprobantes que FALTAN REGISTRAR en contabilidad (${N(e.faltan.total)})` : "No falta registrar ningún comprobante"}
+                </h4>
+                <p className="mb-2 text-xs text-slate-600">
+                  {e.faltan.total
+                    ? <>Están en el SIRE y no en la cuenta 70 del reporte: valor de venta S/ {S(e.resumen.baseFaltaRegistrar)} · IGV S/ {S(e.resumen.igvFaltaRegistrar)} · total S/ {S(e.resumen.totalFaltaRegistrar)}.</>
+                    : mesesSin.length ? "Todo lo del SIRE disponible está en contabilidad, pero faltan meses del SIRE por revisar." : "Todo lo que figura en el SIRE de esos meses está en la cuenta 70."}
+                </p>
+                <Tabla lista={e.faltan} modo="faltan" />
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
