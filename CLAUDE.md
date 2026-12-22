@@ -152,6 +152,40 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
   (Moneda y Tipo Cambio son informativos). Antes `sireDesdeFilas` multiplicaba esos montos por el tipo de cambio y los
   inflaba; se quitó. Vale para la conciliación SIRE vs contabilidad (ventas y compras), la proyección y Kallpa, que leen
   el detalle con la misma función. El tipo de cambio solo queda como dato informativo en el cruce.
+- **Ingresos contables (cuenta 70) vs Detalle SIRE** (dic-2026, pedido del dueño; 3.ª sección del Análisis RTP:
+  `IngresosSireRtp.tsx`, `POST /api/analisis-compras/ingresos` con `bloqueoModulo("analisis-rtp")`; **no consulta SUNAT**).
+  Entrada = el reporte **«MOVIMIENTOS ACUMULADO POR CUENTAS»** de la cuenta 70 · Ventas que imprime el sistema contable
+  (PDF de "Microsoft Print to PDF"; RTP tiene uno de más de 1,000 hojas). Por registro, dos líneas en `pdftotext -layout`:
+  `" 1   03   0001 0000314/01/2026 EXAMEN MEDICO"` (Mes · Sub. · Comp. · Sec. de 5 dígitos PEGADO a la Fec. Reg. · Glosa) y
+  `"12:00:00a.m. [glosa] [anexo] BVB0030008671  14/01/2026 12:00:00a.m.  [Debe]  Haber"` (Documento = prefijo BV boleta / FT
+  factura / CC nota de crédito + serie de 4 + número; importe = VALOR DE VENTA sin IGV; ventas al Haber, NC al Debe: se decide
+  por la columna donde termina el importe frente a los títulos «Debe»/«Haber» de esa página). Cada mes cierra con
+  `Total del Mes <MES> debe haber`: la lectura se COMPRUEBA contra esos totales (`TotalMes.cuadra`, `resumen.lecturaCuadra`).
+  · `src/lib/ingresosPdf.ts` (puro): `leerMovimientosCuenta(texto)`, `leerMovimientosMatriz(rows)` (el mismo reporte en Excel,
+    por los títulos de columna; ⚠️ sin muestra real), `unirLecturas`, `conciliarIngresos(lectura, SireMes[])`.
+    Llave = **tipo + serie + número** (`partirDocumento`), contra el SIRE de TODOS los meses a la vez (un comprobante registrado
+    en un mes y declarado en otro concilia con la observación). Se compara el valor de venta (SIRE = Total CP − IGV; NC en
+    negativo en ambos lados) con tolerancia `TOLERANCIA_INGRESO` = S/ 0.10. Varias líneas del mismo comprobante se suman.
+    Estados: Conciliado · Diferencia de monto · Solo en contabilidad · **Sin SIRE del mes** (no verificable: falta el SIRE de ese
+    mes, NO se cuenta como faltante) · **FALTA REGISTRAR** (está en el SIRE y no en el PDF). Solo se usa la cuenta 70…; lo que
+    no es comprobante (ajustes) va a «Otros movimientos».
+  · `src/lib/ingresosEntrada.ts`: se sube **un ZIP con todo o varios archivos**, de una o varias empresas (ZIP con carpetas y un
+    nivel de ZIP dentro de ZIP; `descomprimirSeguro`; máx. 60 archivos subidos / 400 dentro / 95 MB). Cada archivo se reconoce
+    por su contenido: PDF o Excel del reporte (empresa = primera línea del encabezado), **Detalle SIRE de ventas en Excel**
+    (el de Radar o la propuesta bajada de SUNAT; hoja con «Serie del CDP»; la hoja «No incluidos / Excluidos» NO se lee) o TXT.
+  · `src/lib/ingresosAnalisis.ts`: por empresa (`claveEmpresa` del nombre), el SIRE de cada mes = el SUBIDO en ese envío
+    (por razón social o por el RUC del cliente) o, si falta, el guardado en `Cliente.sireDetalle["ventas-AAAAMM"]` del cliente
+    con la misma razón social; un guardado antes del cierre del mes (`estadoDetalle`) = «SIRE incompleto» y no se usa. Meses a
+    revisar = rango del título («ENERO A NOVIEMBRE 2026») + meses con movimiento + los del SIRE subido.
+  · `src/lib/ingresosExcel.ts` (escritura POR FLUJO, `ExcelJS.stream.xlsx.WorkbookWriter`): Resumen (indicadores + cuadro por
+    mes + situación del SIRE) · Conciliación · Diferencias de monto · Solo contabilidad · Sin SIRE del mes · Otros movimientos ·
+    **FALTAN REGISTRAR (siempre la última hoja)**. Una empresa = un .xlsx; varias = ZIP con uno por empresa + `00-RESUMEN.xlsx`.
+    La respuesta trae el archivo en base64 y, para la pantalla, solo los primeros 300 de cada lista.
+  Caso real: SAN LUIS MEDIC ene–nov 2026 (8 páginas) = 396 comprobantes (355 BV, 6 FT, 35 CC), Debe 1,050.80 / Haber 11,745.35,
+  los 7 «Total del Mes» exactos. Medido: PDF de 1,000 páginas = 8.7 s por la ruta; 55,000 comprobantes = leer 0.4 s, cruzar
+  0.3 s, Excel 2 s (305 MB). Probado: 13 + 16 comprobaciones. ⚠️ El SIRE de las pruebas fue armado a partir del PDF: falta la
+  primera corrida con el Detalle SIRE real de la empresa y con el PDF grande de RTP.
+  De paso: `leerSire` (SIRE subido a mano en la conciliación) ya no lee la hoja «No incluidos / Excluidos» del Excel de Radar.
 - **Empresas de SIMULACIÓN** (`src/lib/demo.ts`, `demoRutas.ts`, panel `DemoSupremo.tsx` en Supremo,
   `/api/demo`): 4 empresas ficticias (RUC 20 sana, RUC 20 con riesgos, RUC 10 con negocio, RUC 10
   sin negocio) con datos en todos los módulos (SUNAT, SIRE resumen/detalle/estado, buzón, DJ mensual

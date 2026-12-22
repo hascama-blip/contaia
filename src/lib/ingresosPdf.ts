@@ -1,0 +1,366 @@
+// ============================================================
+//  Ingresos contables (PDF "Movimientos acumulado por cuentas", cuenta 70) vs Detalle SIRE
+// ============================================================
+// Pedido del dueño: el sistema contable imprime en PDF el detalle de la cuenta 70 (Ventas) de varios meses,
+// una línea por comprobante con el VALOR DE VENTA (sin IGV). Ese PDF —puede tener más de 1,000 hojas— se cruza
+// con el Detalle SIRE de ventas ya extraído de TODOS esos meses, comprobante por comprobante, y el informe
+// termina con los comprobantes del SIRE que FALTAN REGISTRAR en contabilidad.
+//
+// Formato del PDF (texto con `pdftotext -layout`), por registro dos líneas:
+//   " 1   03   0001 0000314/01/2026 EXAMEN     MEDICO"
+//   "        12:00:00a.m.  [glosa] [anexo]  BVB0030008671   14/01/2026 12:00:00a.m.   [Debe]   Haber"
+//   Mes · Subdiario · Comprobante · Sec.(5 dígitos, pegado a la fecha de registro) · Glosa · Anexo ·
+//   Documento (BV boleta / FT factura / CC nota de crédito + serie de 4 + número) · Fec. Doc. · Debe / Haber.
+//   Las ventas van al HABER; las notas de crédito (CC) al DEBE. Cada mes cierra con "Total del Mes <MES> debe haber",
+//   que se usa para COMPROBAR que la lectura sea exacta.
+// Todo es puro (sin disco ni red): recibe el texto del PDF y los comprobantes del SIRE.
+
+import type { CompNorm } from "./cruceSire";
+import { partirDocumento } from "./conciliacionSire";
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+export const MESES_ES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Setiembre", "Octubre", "Noviembre", "Diciembre"];
+const mesDe = (t: string) => { const x = t.toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace("SEPTIEMBRE", "SETIEMBRE"); return MESES_ES.findIndex((m) => m.toUpperCase() === x) + 1; };
+const num = (t: string) => Number(t.replace(/,/g, "")) || 0;
+const iso = (dmy: string) => { const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(dmy); return m ? `${m[3]}-${m[2]}-${m[1]}` : ""; };
+/** Tolerancia para dar por igual el valor de venta (redondeos): 10 céntimos por comprobante. */
+export const TOLERANCIA_INGRESO = 0.1;
+
+export interface MovCuenta {
+  cuenta: string; mes: number; sub: string; comp: string; sec: string; fecReg: string;
+  glosa: string; anexo: string; documento: string; fecDoc: string; debe: number; haber: number; pagina: number;
+}
+export interface TotalMes { cuenta: string; mes: number; debe: number; haber: number; debePdf: number; haberPdf: number; cuadra: boolean }
+export interface LecturaMovimientos {
+  empresa: string; titulo: string; anio: number; mesIni: number; mesFin: number; paginas: number;
+  cuentas: { cuenta: string; nombre: string }[];
+  movimientos: MovCuenta[];
+  /** Comprobación contra los "Total del Mes" que imprime el propio PDF. */
+  totales: TotalMes[];
+  avisos: string[];
+}
+
+const RE_INICIO = /^\s*(\d{1,2})\s+(\d{2})\s+(\d{3,6})\s+(\d{3,6})(\d{2}\/\d{2}\/\d{4})\s*(.*)$/;
+const RE_HORA = /\d{1,2}:\d{2}:\d{2}\s*[ap]\.?\s?m\.?/gi;
+const RE_MONTO_FIN = /(?:(-?[\d,]*\d\.\d{2})\s+)?(-?[\d,]*\d\.\d{2})\s*$/;
+
+/** Lee el texto del PDF de movimientos por cuenta. */
+export function leerMovimientosCuenta(texto: string): LecturaMovimientos {
+  const out: LecturaMovimientos = { empresa: "", titulo: "", anio: 0, mesIni: 0, mesFin: 0, paginas: 0, cuentas: [], movimientos: [], totales: [], avisos: [] };
+  let cuenta = "", mesSeccion = 0, pagina = 0, colDebe = -1, colHaber = -1;
+  let abierto: { m: RegExpExecArray; lineas: string[]; pagina: number; colDebe: number; colHaber: number } | null = null;
+  const suma = new Map<string, { debe: number; haber: number }>();
+  let sinMonto = 0;
+
+  const cerrar = () => {
+    const r = abierto; abierto = null;
+    if (!r) return;
+    const [, mes, sub, comp, sec, fecReg, glosa1] = r.m;
+    // Línea con el importe: la última del registro que termina en un número con 2 decimales.
+    let debe = 0, haber = 0, documento = "", fecDoc = "", glosa2 = "", anexo = "", hallado = false;
+    for (let i = r.lineas.length - 1; i >= 0 && !hallado; i--) {
+      const l = r.lineas[i];
+      const mm = RE_MONTO_FIN.exec(l);
+      if (!mm) continue;
+      hallado = true;
+      const antes = l.slice(0, mm.index);
+      // Fecha del documento = la última fecha antes del importe; el documento, la palabra anterior.
+      const sinHoras = antes.replace(RE_HORA, (x) => " ".repeat(x.length));
+      const fechas = Array.from(sinHoras.matchAll(/\d{2}\/\d{2}\/\d{4}/g));
+      const f = i === 0 ? fechas.filter((x) => (x.index ?? 0) > l.indexOf(fecReg)).pop() : fechas.pop();
+      if (f) {
+        fecDoc = iso(f[0]);
+        const previo = sinHoras.slice(i === 0 ? l.indexOf(fecReg) + fecReg.length : 0, f.index).trim().split(/\s+/).filter(Boolean);
+        documento = previo.pop() ?? "";
+        if (previo.length && /^\d{8,11}$/.test(previo[previo.length - 1])) anexo = previo.pop()!;
+        glosa2 = previo.join(" ");
+      }
+      if (mm[1] !== undefined) { debe = num(mm[1]); haber = num(mm[2]); }
+      else {
+        const v = num(mm[2]), fin = l.trimEnd().length;
+        // Debe u Haber según la columna donde termina el importe (los títulos están alineados a la derecha).
+        const esDebe = r.colDebe > 0 && r.colHaber > 0 ? Math.abs(fin - r.colDebe) < Math.abs(fin - r.colHaber) : /^(CC|NC)/i.test(documento);
+        if (esDebe) debe = v; else haber = v;
+      }
+    }
+    if (!hallado) { sinMonto++; return; }
+    const mov: MovCuenta = {
+      cuenta, mes: Number(mes) || mesSeccion, sub, comp, sec, fecReg: iso(fecReg),
+      glosa: `${glosa1} ${glosa2}`.replace(/\s+/g, " ").trim(), anexo, documento: documento.toUpperCase(), fecDoc: fecDoc || iso(fecReg), debe, haber, pagina: r.pagina,
+    };
+    out.movimientos.push(mov);
+    const k = `${cuenta}|${mesSeccion || mov.mes}`;
+    const s = suma.get(k) ?? { debe: 0, haber: 0 };
+    s.debe += debe; s.haber += haber; suma.set(k, s);
+  };
+
+  for (const linea of texto.split(/\r?\n/)) {
+    if (!linea.trim()) continue;
+    const pag = /\bPag\.\s+(\d+)\s*$/.exec(linea);
+    if (pag) { cerrar(); pagina = Number(pag[1]); out.paginas++; if (!out.empresa) out.empresa = linea.slice(0, pag.index).trim(); continue; }
+    if (/\bDebe\b/.test(linea) && /\bHaber\b/.test(linea) && /Documento|Glosa/.test(linea)) { cerrar(); colDebe = linea.indexOf("Debe") + 4; colHaber = linea.indexOf("Haber") + 5; continue; }
+    if (/MOVIMIENTOS ACUMULADO|Moneda (Nacional|Extranjera)/i.test(linea) || /^\s*(Fecha|Hora)\s*:/.test(linea)) { cerrar(); continue; }
+    const tit = /^\s*([A-ZÁÉÍÓÚ]+)(?:\s+A\s+([A-ZÁÉÍÓÚ]+))?\s+(20\d{2})\b/.exec(linea);
+    if (tit && mesDe(tit[1])) { cerrar(); if (!out.anio) { out.titulo = linea.replace(/\s+(Fecha|Hora)\s*:.*$/, "").trim(); out.anio = Number(tit[3]); out.mesIni = mesDe(tit[1]); out.mesFin = mesDe(tit[2] ?? tit[1]) || out.mesIni; } continue; }
+    const c = /^\s*CUENTA\s*:\s*(\d+)\s*-?\s*(.*)$/i.exec(linea);
+    if (c) { cerrar(); cuenta = c[1]; mesSeccion = 0; if (!out.cuentas.some((x) => x.cuenta === cuenta)) out.cuentas.push({ cuenta, nombre: c[2].trim() }); continue; }
+    const ms = /^\s*MES\s*:\s*([A-Za-zÁÉÍÓÚáéíóú]+)/.exec(linea);
+    if (ms) { cerrar(); mesSeccion = mesDe(ms[1]); suma.set(`${cuenta}|${mesSeccion}`, { debe: 0, haber: 0 }); continue; } // cada sección de mes se comprueba con SU total
+    const tm = /Total del Mes\s+([A-Za-zÁÉÍÓÚáéíóú]+)\s+(-?[\d,]*\d\.\d{2})\s+(-?[\d,]*\d\.\d{2})\s*$/i.exec(linea);
+    if (tm) {
+      cerrar();
+      const mes = mesDe(tm[1]) || mesSeccion, s = suma.get(`${cuenta}|${mes}`) ?? { debe: 0, haber: 0 };
+      const t: TotalMes = { cuenta, mes, debe: r2(s.debe), haber: r2(s.haber), debePdf: num(tm[2]), haberPdf: num(tm[3]), cuadra: false };
+      t.cuadra = Math.abs(t.debe - t.debePdf) < 0.015 && Math.abs(t.haber - t.haberPdf) < 0.015;
+      out.totales.push(t);
+      continue;
+    }
+    if (/TOTAL (MOVIMIENTO CUENTA|GENERAL DE MOVIMIENTOS)|^\s*SALDO/i.test(linea)) { cerrar(); continue; }
+    const ini = RE_INICIO.exec(linea);
+    if (ini) { cerrar(); abierto = { m: ini, lineas: [linea], pagina, colDebe, colHaber }; continue; }
+    if (abierto) (abierto as { lineas: string[] }).lineas.push(linea);
+  }
+  cerrar();
+  if (!out.anio) { const a = out.movimientos.find((m) => m.fecReg)?.fecReg.slice(0, 4); out.anio = Number(a) || 0; }
+  const meses = out.movimientos.map((m) => m.mes).filter(Boolean);
+  if (!out.mesIni && meses.length) { out.mesIni = Math.min(...meses); out.mesFin = Math.max(...meses); }
+  if (sinMonto) out.avisos.push(`${sinMonto} línea(s) del PDF no traían importe y no se leyeron.`);
+  const malos = out.totales.filter((t) => !t.cuadra);
+  for (const t of malos.slice(0, 12)) out.avisos.push(`Cuenta ${t.cuenta}, ${MESES_ES[t.mes - 1] ?? t.mes}: lo leído suma Debe ${t.debe.toFixed(2)} / Haber ${t.haber.toFixed(2)} y el PDF dice ${t.debePdf.toFixed(2)} / ${t.haberPdf.toFixed(2)}. Revisar ese mes.`);
+  return out;
+}
+
+/** El mismo reporte exportado a EXCEL (una fila por movimiento, con los mismos títulos de columna).
+ *  ⚠️ Sin muestra real todavía: se guía por los títulos (Documento, Debe, Haber, Fec. Doc.…). */
+export function leerMovimientosMatriz(rows: unknown[][]): LecturaMovimientos {
+  const out: LecturaMovimientos = { empresa: "", titulo: "", anio: 0, mesIni: 0, mesFin: 0, paginas: 0, cuentas: [], movimientos: [], totales: [], avisos: [] };
+  const txt = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? "").trim());
+  const plano = (v: unknown) => txt(v).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[.\s]+/g, " ").trim();
+  const ih = rows.slice(0, 40).findIndex((r) => { const h = r.map(plano); return h.includes("documento") && h.includes("debe") && h.includes("haber"); });
+  if (ih < 0) return out;
+  const h = rows[ih].map(plano);
+  const col = (...n: string[]) => h.findIndex((x) => n.includes(x));
+  const cMes = col("mes"), cSub = col("sub", "subdiario"), cComp = col("comp", "comprobante"), cSec = col("sec"), cReg = col("fec reg", "fecha reg", "fecha registro");
+  const cGlosa = col("glosa"), cAnexo = col("anexo"), cDoc = col("documento"), cFDoc = col("fec doc", "fecha doc", "fecha documento"), cDebe = col("debe"), cHaber = col("haber");
+  const fecha = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : iso(txt(v)) || (/^\d{4}-\d{2}-\d{2}/.test(txt(v)) ? txt(v).slice(0, 10) : ""));
+  const n = (v: unknown) => (typeof v === "number" ? v : num(txt(v)));
+  for (const r of rows.slice(0, ih)) {
+    const t = r.map(txt).filter(Boolean);
+    if (!t.length) continue;
+    if (!out.empresa && !/movimientos|moneda|fecha|hora|pag/i.test(t[0])) out.empresa = t[0];
+    for (const c of t) { const m = /^([A-ZÁÉÍÓÚ]+)(?:\s+A\s+([A-ZÁÉÍÓÚ]+))?\s+(20\d{2})$/.exec(c.toUpperCase()); if (m && mesDe(m[1]) && !out.anio) { out.titulo = c; out.anio = Number(m[3]); out.mesIni = mesDe(m[1]); out.mesFin = mesDe(m[2] ?? m[1]) || out.mesIni; } }
+  }
+  let cuenta = "", mesSeccion = 0;
+  const suma = new Map<string, { debe: number; haber: number }>();
+  for (const r of rows.slice(ih + 1)) {
+    const linea = r.map(txt).filter(Boolean).join(" ");
+    if (!linea) continue;
+    const c = /CUENTA\s*:\s*(\d+)\s*-?\s*(.*)$/i.exec(linea);
+    if (c) { cuenta = c[1]; mesSeccion = 0; if (!out.cuentas.some((x) => x.cuenta === cuenta)) out.cuentas.push({ cuenta, nombre: c[2].trim() }); continue; }
+    const ms = /MES\s*:\s*([A-Za-zÁÉÍÓÚáéíóú]+)/.exec(linea);
+    if (ms && !/total/i.test(linea)) { mesSeccion = mesDe(ms[1]); continue; }
+    const debe = cDebe >= 0 ? r2(n(r[cDebe])) : 0, haber = cHaber >= 0 ? r2(n(r[cHaber])) : 0;
+    const tm = /Total del Mes\s+([A-Za-zÁÉÍÓÚáéíóú]+)/i.exec(linea);
+    if (tm) {
+      const mes = mesDe(tm[1]) || mesSeccion, s = suma.get(`${cuenta}|${mes}`) ?? { debe: 0, haber: 0 };
+      const t: TotalMes = { cuenta, mes, debe: r2(s.debe), haber: r2(s.haber), debePdf: debe, haberPdf: haber, cuadra: false };
+      t.cuadra = Math.abs(t.debe - t.debePdf) < 0.015 && Math.abs(t.haber - t.haberPdf) < 0.015;
+      out.totales.push(t); continue;
+    }
+    if (/^total\b|saldo/i.test(linea) || /total (movimiento|general)/i.test(linea)) continue;
+    const documento = cDoc >= 0 ? txt(r[cDoc]).toUpperCase().replace(/\s+/g, "") : "";
+    if (!debe && !haber) continue;
+    if (!documento && cGlosa >= 0 && !txt(r[cGlosa])) continue;
+    const mes = (cMes >= 0 ? Number(txt(r[cMes])) : 0) || mesSeccion;
+    const fecReg = cReg >= 0 ? fecha(r[cReg]) : "";
+    out.movimientos.push({ cuenta, mes: mes || Number(fecReg.slice(5, 7)) || 0, sub: cSub >= 0 ? txt(r[cSub]) : "", comp: cComp >= 0 ? txt(r[cComp]) : "", sec: cSec >= 0 ? txt(r[cSec]) : "", fecReg,
+      glosa: cGlosa >= 0 ? txt(r[cGlosa]) : "", anexo: cAnexo >= 0 ? txt(r[cAnexo]) : "", documento, fecDoc: (cFDoc >= 0 ? fecha(r[cFDoc]) : "") || fecReg, debe, haber, pagina: 0 });
+    const k = `${cuenta}|${mesSeccion || mes}`; const s = suma.get(k) ?? { debe: 0, haber: 0 }; s.debe += debe; s.haber += haber; suma.set(k, s);
+  }
+  if (!out.anio) out.anio = Number(out.movimientos.find((m) => m.fecReg)?.fecReg.slice(0, 4)) || 0;
+  const meses = out.movimientos.map((m) => m.mes).filter(Boolean);
+  if (!out.mesIni && meses.length) { out.mesIni = Math.min(...meses); out.mesFin = Math.max(...meses); }
+  // Sin la fila "CUENTA:" (algunas exportaciones no la traen): se asume que es la 70 si así lo dice el contenido.
+  if (out.movimientos.length && !out.cuentas.length) { out.cuentas.push({ cuenta: "70", nombre: "Ventas (no indicada en el archivo)" }); for (const m of out.movimientos) m.cuenta = "70"; }
+  for (const t of out.totales.filter((x) => !x.cuadra).slice(0, 12)) out.avisos.push(`Cuenta ${t.cuenta}, ${MESES_ES[t.mes - 1] ?? t.mes}: lo leído suma Debe ${t.debe.toFixed(2)} / Haber ${t.haber.toFixed(2)} y el archivo dice ${t.debePdf.toFixed(2)} / ${t.haberPdf.toFixed(2)}. Revisar ese mes.`);
+  return out;
+}
+
+/** Junta varias lecturas (un reporte partido en varios PDF) de la misma empresa. */
+export function unirLecturas(ls: LecturaMovimientos[]): LecturaMovimientos {
+  const con = ls.filter((l) => l.movimientos.length);
+  const base = con[0] ?? ls[0];
+  if (con.length <= 1) return base;
+  const out: LecturaMovimientos = { ...base, movimientos: [], totales: [], avisos: [], cuentas: [], paginas: 0 };
+  for (const l of con) {
+    out.movimientos.push(...l.movimientos); out.totales.push(...l.totales); out.avisos.push(...l.avisos); out.paginas += l.paginas;
+    for (const c of l.cuentas) if (!out.cuentas.some((x) => x.cuenta === c.cuenta)) out.cuentas.push(c);
+    if (l.anio === out.anio) { out.mesIni = Math.min(out.mesIni || l.mesIni, l.mesIni || out.mesIni); out.mesFin = Math.max(out.mesFin, l.mesFin); }
+  }
+  return out;
+}
+
+// ---- Conciliación -------------------------------------------------------------
+
+export type EstadoIngreso = "ok" | "dif-monto" | "solo-contable" | "sin-sire" | "falta-registrar";
+export const ETIQUETA_ESTADO: Record<EstadoIngreso, string> = {
+  ok: "Conciliado", "dif-monto": "Diferencia de monto", "solo-contable": "Solo en contabilidad",
+  "sin-sire": "Sin SIRE del mes (no verificable)", "falta-registrar": "FALTA REGISTRAR",
+};
+export interface FilaIngreso {
+  estado: EstadoIngreso;
+  tipo: string; serie: string; numero: string;
+  /** Contabilidad (PDF). */
+  documento: string; fechaContable: string; mesRegistro: number; baseContable: number | null; glosa: string; lineas: number;
+  /** SIRE. */
+  periodoSire: string; fechaSire: string; rucCliente: string; cliente: string; baseSire: number | null; igvSire: number | null; totalSire: number | null;
+  diferencia: number | null; obs: string;
+}
+export interface SireMes { periodo: string; estado: "ok" | "sin-movimiento" | "falta" | "incompleto" | "ilegible"; nota?: string; comprobantes: CompNorm[] }
+export interface ResumenMes {
+  periodo: string; mes: string; sire: SireMes["estado"]; nota: string;
+  nContable: number; baseContable: number; nSire: number; baseSire: number; diferencia: number;
+  ok: number; difMonto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFalta: number;
+}
+export interface ConciliacionIngresos {
+  empresa: string; titulo: string; anio: number; cuentas: string[];
+  filas: FilaIngreso[];
+  porMes: ResumenMes[];
+  /** Movimientos de la cuenta que no son comprobantes de venta (ajustes, cierre…): se listan aparte. */
+  otros: MovCuenta[];
+  resumen: {
+    comprobantesContable: number; baseContable: number; comprobantesSire: number; baseSire: number;
+    ok: number; difMonto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFaltaRegistrar: number; igvFaltaRegistrar: number; totalFaltaRegistrar: number;
+    otros: number; baseOtros: number; lecturaCuadra: boolean; paginas: number;
+  };
+  avisos: string[];
+}
+
+const NOMBRE_TIPO: Record<string, string> = { "1": "Factura", "3": "Boleta", "7": "Nota de crédito", "8": "Nota de débito", "12": "Ticket" };
+export const nombreTipo = (t: string) => NOMBRE_TIPO[t] ?? (t ? `Tipo ${t}` : "");
+const claveDe = (tipo: string, serie: string, numero: string) => `${tipo}|${serie}|${numero}`;
+/** Valor de venta del SIRE (sin IGV); las notas de crédito siempre en negativo. */
+const valorSire = (c: CompNorm) => { const v = r2(c.total - c.igv); return c.tipoDoc === "7" && v > 0 ? -v : v; };
+const firmado = (c: CompNorm, v: number) => (c.tipoDoc === "7" && v > 0 ? -v : v);
+
+/** Cruza los ingresos de contabilidad (cuenta 70 del PDF) con el Detalle SIRE de ventas de cada mes. */
+export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): ConciliacionIngresos {
+  const avisos = [...lect.avisos];
+  const cuentasVenta = lect.cuentas.filter((c) => c.cuenta.startsWith("70")).map((c) => c.cuenta);
+  const otrasCuentas = lect.cuentas.filter((c) => !c.cuenta.startsWith("70")).map((c) => c.cuenta);
+  if (otrasCuentas.length) avisos.push(`El PDF trae también la(s) cuenta(s) ${otrasCuentas.join(", ")}: no se usan (solo se cruza la cuenta 70 · Ventas).`);
+  const movs = lect.movimientos.filter((m) => m.cuenta.startsWith("70"));
+
+  // Contabilidad: un comprobante puede ocupar varias líneas (varios ítems o subcuentas): se suman.
+  interface Doc { tipo: string; serie: string; numero: string; documento: string; fecha: string; mes: number; base: number; glosa: string; lineas: number }
+  const docs = new Map<string, Doc>();
+  const otros: MovCuenta[] = [];
+  for (const m of movs) {
+    const p = m.documento ? partirDocumento(m.documento) : null;
+    if (!p || !p.tipo || !/^[A-Z]{2}/.test(m.documento)) { otros.push(m); continue; }
+    const k = claveDe(p.tipo, p.serie, p.numero);
+    const d = docs.get(k);
+    if (d) { d.base = r2(d.base + m.haber - m.debe); d.lineas++; }
+    else docs.set(k, { tipo: p.tipo, serie: p.serie, numero: p.numero, documento: m.documento, fecha: m.fecDoc || m.fecReg, mes: m.mes, base: r2(m.haber - m.debe), glosa: m.glosa, lineas: 1 });
+  }
+
+  // SIRE: todos los meses disponibles, por tipo + serie + número.
+  const anio = lect.anio;
+  const estadoMes = new Map<string, SireMes>(sire.map((s) => [s.periodo, s]));
+  const enSire = new Map<string, { c: CompNorm; periodo: string }>();
+  let repetidos = 0;
+  for (const s of sire) {
+    if (s.estado !== "ok") continue;
+    for (const c of s.comprobantes) {
+      const k = claveDe(c.tipoDoc, c.serie, c.numero);
+      if (enSire.has(k)) { repetidos++; continue; }
+      enSire.set(k, { c, periodo: s.periodo });
+    }
+  }
+  if (repetidos) avisos.push(`${repetidos} comprobante(s) aparecen en el SIRE de más de un mes: se tomó el primero.`);
+
+  const filas: FilaIngreso[] = [];
+  const usados = new Set<string>();
+  const perDe = (fecha: string, mes: number) => (/^\d{4}-\d{2}/.test(fecha) ? fecha.slice(0, 4) + fecha.slice(5, 7) : `${anio}${String(mes).padStart(2, "0")}`);
+  for (const [k, d] of docs) {
+    const s = enSire.get(k);
+    const base: FilaIngreso = {
+      estado: "ok", tipo: d.tipo, serie: d.serie, numero: d.numero, documento: d.documento, fechaContable: d.fecha, mesRegistro: d.mes, baseContable: d.base, glosa: d.glosa, lineas: d.lineas,
+      periodoSire: "", fechaSire: "", rucCliente: "", cliente: "", baseSire: null, igvSire: null, totalSire: null, diferencia: null, obs: "",
+    };
+    if (s) {
+      usados.add(k);
+      const v = valorSire(s.c);
+      base.periodoSire = s.periodo; base.fechaSire = s.c.fecha; base.rucCliente = s.c.rucContraparte; base.cliente = s.c.razonSocial;
+      base.baseSire = v; base.igvSire = firmado(s.c, s.c.igv); base.totalSire = firmado(s.c, s.c.total);
+      base.diferencia = r2(d.base - v);
+      base.estado = Math.abs(base.diferencia) <= TOLERANCIA_INGRESO ? "ok" : "dif-monto";
+      const perReg = `${anio}${String(d.mes).padStart(2, "0")}`;
+      const notas: string[] = [];
+      if (base.estado === "dif-monto") notas.push(Math.abs(Math.abs(d.base) - Math.abs(v)) <= TOLERANCIA_INGRESO ? "Mismo importe con signo contrario (revisar si es nota de crédito)." : `Contabilidad ${d.base.toFixed(2)} vs SIRE ${v.toFixed(2)}.`);
+      if (d.mes && perReg !== s.periodo) notas.push(`Registrado en ${MESES_ES[d.mes - 1] ?? d.mes} y en el SIRE de ${MESES_ES[Number(s.periodo.slice(4)) - 1] ?? s.periodo}.`);
+      if (d.lineas > 1) notas.push(`${d.lineas} líneas en la cuenta 70 (sumadas).`);
+      base.obs = notas.join(" ");
+    } else {
+      // ¿Hay SIRE del mes de ese comprobante? Si no, no se puede afirmar que falte en SUNAT.
+      const p1 = perDe(d.fecha, d.mes), p2 = `${anio}${String(d.mes).padStart(2, "0")}`;
+      const e1 = estadoMes.get(p1)?.estado, e2 = estadoMes.get(p2)?.estado;
+      const verificable = (e1 === "ok" || e1 === "sin-movimiento") || (e2 === "ok" || e2 === "sin-movimiento");
+      base.estado = verificable ? "solo-contable" : "sin-sire";
+      base.obs = verificable ? "Está en contabilidad y no en el SIRE de ese mes." : `Falta el Detalle SIRE de ${MESES_ES[Number(p1.slice(4)) - 1] ?? p1} ${p1.slice(0, 4)}: no se pudo verificar.`;
+    }
+    filas.push(base);
+  }
+  // Lo que está en el SIRE y NO en contabilidad: falta registrar.
+  for (const [k, s] of enSire) {
+    if (usados.has(k)) continue;
+    const v = valorSire(s.c);
+    filas.push({
+      estado: "falta-registrar", tipo: s.c.tipoDoc, serie: s.c.serie, numero: s.c.numero, documento: "", fechaContable: "", mesRegistro: 0, baseContable: null, glosa: "", lineas: 0,
+      periodoSire: s.periodo, fechaSire: s.c.fecha, rucCliente: s.c.rucContraparte, cliente: s.c.razonSocial, baseSire: v, igvSire: firmado(s.c, s.c.igv), totalSire: firmado(s.c, s.c.total),
+      diferencia: r2(-v), obs: "Está en el SIRE y no en la cuenta 70 del PDF.",
+    });
+  }
+  const orden = (f: FilaIngreso) => `${f.periodoSire || `${anio}${String(f.mesRegistro).padStart(2, "0")}`}|${f.tipo.padStart(2, "0")}|${f.serie}|${f.numero.padStart(10, "0")}`;
+  filas.sort((a, b) => orden(a).localeCompare(orden(b)));
+
+  // Resumen por mes (contabilidad por mes de registro; SIRE por su periodo).
+  const periodos = new Set<string>(sire.map((s) => s.periodo));
+  for (const d of docs.values()) if (d.mes) periodos.add(`${anio}${String(d.mes).padStart(2, "0")}`);
+  const porMes: ResumenMes[] = Array.from(periodos).sort().map((periodo) => {
+    const s = estadoMes.get(periodo);
+    const m = Number(periodo.slice(4));
+    const r: ResumenMes = { periodo, mes: `${MESES_ES[m - 1] ?? periodo} ${periodo.slice(0, 4)}`, sire: s?.estado ?? "falta", nota: s?.nota ?? "", nContable: 0, baseContable: 0, nSire: 0, baseSire: 0, diferencia: 0, ok: 0, difMonto: 0, soloContable: 0, sinSire: 0, faltaRegistrar: 0, baseFalta: 0 };
+    if (s?.estado === "ok") for (const c of s.comprobantes) { r.nSire++; r.baseSire += valorSire(c); }
+    return r;
+  });
+  const idx = new Map(porMes.map((r) => [r.periodo, r]));
+  for (const f of filas) {
+    const pc = f.mesRegistro ? `${anio}${String(f.mesRegistro).padStart(2, "0")}` : "";
+    const rc = pc ? idx.get(pc) : undefined;
+    if (rc && f.baseContable != null) { rc.nContable++; rc.baseContable += f.baseContable; }
+    const r = idx.get(f.estado === "falta-registrar" ? f.periodoSire : pc) ?? rc;
+    if (!r) continue;
+    if (f.estado === "ok") r.ok++; else if (f.estado === "dif-monto") r.difMonto++; else if (f.estado === "solo-contable") r.soloContable++; else if (f.estado === "sin-sire") r.sinSire++;
+    else { r.faltaRegistrar++; r.baseFalta += f.baseSire ?? 0; }
+  }
+  for (const r of porMes) { r.baseContable = r2(r.baseContable); r.baseSire = r2(r.baseSire); r.baseFalta = r2(r.baseFalta); r.diferencia = r2(r.baseContable - r.baseSire); }
+
+  const cuenta = (e: EstadoIngreso) => filas.filter((f) => f.estado === e);
+  const falta = cuenta("falta-registrar");
+  const sinDatos = sire.filter((s) => s.estado === "falta" || s.estado === "incompleto" || s.estado === "ilegible");
+  if (sinDatos.length) avisos.unshift(`Falta el Detalle SIRE de ventas de ${sinDatos.length} mes(es): ${sinDatos.map((s) => MESES_ES[Number(s.periodo.slice(4)) - 1] ?? s.periodo).join(", ")}. Los comprobantes de esos meses no se pudieron verificar.`);
+  if (!cuentasVenta.length) avisos.unshift("El PDF no trae la cuenta 70 (Ventas).");
+  return {
+    empresa: lect.empresa, titulo: lect.titulo, anio, cuentas: cuentasVenta, filas, porMes, otros,
+    resumen: {
+      comprobantesContable: docs.size, baseContable: r2(Array.from(docs.values()).reduce((a, d) => a + d.base, 0)),
+      comprobantesSire: enSire.size, baseSire: r2(Array.from(enSire.values()).reduce((a, s) => a + valorSire(s.c), 0)),
+      ok: cuenta("ok").length, difMonto: cuenta("dif-monto").length, soloContable: cuenta("solo-contable").length, sinSire: cuenta("sin-sire").length,
+      faltaRegistrar: falta.length, baseFaltaRegistrar: r2(falta.reduce((a, f) => a + (f.baseSire ?? 0), 0)), igvFaltaRegistrar: r2(falta.reduce((a, f) => a + (f.igvSire ?? 0), 0)), totalFaltaRegistrar: r2(falta.reduce((a, f) => a + (f.totalSire ?? 0), 0)),
+      otros: otros.length, baseOtros: r2(otros.reduce((a, m) => a + m.haber - m.debe, 0)),
+      lecturaCuadra: lect.totales.length > 0 && lect.totales.every((t) => t.cuadra), paginas: lect.paginas,
+    },
+    avisos,
+  };
+}
