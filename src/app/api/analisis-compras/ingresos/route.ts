@@ -67,7 +67,7 @@ export async function POST(req: NextRequest) {
       empresas: empresas.map((e) => ({
         clave: e.clave, empresa: e.empresa, ruc: e.ruc, clienteId: e.clienteId ?? null, excel: nombres[e.clave], sireMasAntiguo: sireMasAntiguo(e.conc), archivos: e.archivos.slice(0, 20), sireSubido: e.sireSubido, sireGuardado: e.sireGuardado,
         titulo: e.conc.titulo, anio: e.conc.anio, cuentas: e.conc.cuentas, resumen: e.conc.resumen, porMes: e.conc.porMes, avisos: e.conc.avisos.slice(0, 40),
-        diferencias: recorte(e.conc.filas, "dif-monto"), soloContable: recorte(e.conc.filas, "solo-contable"), faltan: recorte(e.conc.filas, "falta-registrar"),
+        diferencias: recorte(e.conc.filas, "dif-monto"), soloContable: recorte(e.conc.filas, "solo-contable"), faltan: recorte(e.conc.filas, "falta-registrar"), otroNumero: recorte(e.conc.filas, "num-distinto"),
         otros: e.conc.otros.length,
       })),
     });

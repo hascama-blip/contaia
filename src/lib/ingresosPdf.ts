@@ -307,9 +307,9 @@ export function unirLecturas(ls: LecturaMovimientos[]): LecturaMovimientos {
 
 // ---- Conciliación -------------------------------------------------------------
 
-export type EstadoIngreso = "ok" | "dif-monto" | "solo-contable" | "sin-sire" | "falta-registrar";
+export type EstadoIngreso = "ok" | "dif-monto" | "num-distinto" | "solo-contable" | "sin-sire" | "falta-registrar";
 export const ETIQUETA_ESTADO: Record<EstadoIngreso, string> = {
-  ok: "Conciliado", "dif-monto": "Diferencia de monto", "solo-contable": "Solo en contabilidad",
+  ok: "Conciliado", "dif-monto": "Diferencia de monto", "num-distinto": "Registrado con otro número (verificar)", "solo-contable": "Solo en contabilidad",
   "sin-sire": "Sin SIRE del mes (no verificable)", "falta-registrar": "FALTA REGISTRAR",
 };
 export interface FilaIngreso {
@@ -317,6 +317,10 @@ export interface FilaIngreso {
   tipo: string; serie: string; numero: string;
   /** Contabilidad (PDF). */
   documento: string; fechaContable: string; mesRegistro: number; baseContable: number | null; glosa: string; lineas: number;
+  /** Asiento(s) del sistema contable donde está: "Sub.-Comp." (p. ej. "03-1352"), para ubicarlo en el sistema. */
+  asiento: string;
+  /** Cuando se registró con OTRO número: cómo figura en contabilidad (p. ej. "B002-9668"). */
+  numeroContable: string;
   /** SIRE. */
   periodoSire: string; fechaSire: string; rucCliente: string; cliente: string; baseSire: number | null; igvSire: number | null; totalSire: number | null;
   diferencia: number | null; obs: string;
@@ -333,7 +337,7 @@ export interface ResumenMes {
   debePdf: number | null; haberPdf: number | null; netoPdf: number | null;
   /** Total del mes del sistema contable (el del reporte; si no lo trae, lo leído) menos el valor de venta del SIRE. */
   difTotal: number | null;
-  ok: number; difMonto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFalta: number;
+  ok: number; difMonto: number; numDistinto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFalta: number;
 }
 export interface ConciliacionIngresos {
   empresa: string; titulo: string; anio: number; cuentas: string[];
@@ -343,7 +347,7 @@ export interface ConciliacionIngresos {
   otros: MovCuenta[];
   resumen: {
     comprobantesContable: number; baseContable: number; comprobantesSire: number; baseSire: number;
-    ok: number; difMonto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFaltaRegistrar: number; igvFaltaRegistrar: number; totalFaltaRegistrar: number;
+    ok: number; difMonto: number; numDistinto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFaltaRegistrar: number; igvFaltaRegistrar: number; totalFaltaRegistrar: number;
     otros: number; baseOtros: number; lecturaCuadra: boolean; paginas: number;
   };
   avisos: string[];
@@ -365,7 +369,14 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
   const movs = lect.movimientos.filter((m) => m.cuenta.startsWith("70"));
 
   // Contabilidad: un comprobante puede ocupar varias líneas (varios ítems o subcuentas): se suman.
-  interface Doc { tipo: string; serie: string; numero: string; documento: string; fecha: string; mes: number; base: number; glosa: string; lineas: number }
+  interface Parte { sub: string; comp: string; fecha: string; mes: number; base: number; lineas: number }
+  interface Doc { tipo: string; serie: string; numero: string; documento: string; fecha: string; mes: number; base: number; glosa: string; lineas: number; partes: Parte[]; repetidoDe?: string }
+  const sumar = (d: Doc, m: MovCuenta) => {
+    const imp = r2(m.haber - m.debe);
+    const pt = d.partes.find((x) => x.sub === m.sub && x.comp === m.comp);
+    if (pt) { pt.base = r2(pt.base + imp); pt.lineas++; } else d.partes.push({ sub: m.sub, comp: m.comp, fecha: m.fecDoc || m.fecReg, mes: m.mes, base: imp, lineas: 1 });
+  };
+  const asientoDe = (d: Doc) => d.partes.map((x) => (x.sub || x.comp ? `${x.sub}-${x.comp}` : "")).filter(Boolean).slice(0, 4).join(", ");
   const docs = new Map<string, Doc>();
   const otros: MovCuenta[] = [];
   for (const m of movs) {
@@ -375,8 +386,8 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
     if (!p || !p.tipo) { otros.push(m); continue; }
     const k = claveDe(p.tipo, p.serie, p.numero);
     const d = docs.get(k);
-    if (d) { d.base = r2(d.base + m.haber - m.debe); d.lineas++; }
-    else docs.set(k, { tipo: p.tipo, serie: p.serie, numero: p.numero, documento: m.documento, fecha: m.fecDoc || m.fecReg, mes: m.mes, base: r2(m.haber - m.debe), glosa: m.glosa, lineas: 1 });
+    if (d) { d.base = r2(d.base + m.haber - m.debe); d.lineas++; sumar(d, m); }
+    else { const n: Doc = { tipo: p.tipo, serie: p.serie, numero: p.numero, documento: m.documento, fecha: m.fecDoc || m.fecReg, mes: m.mes, base: r2(m.haber - m.debe), glosa: m.glosa, lineas: 1, partes: [] }; sumar(n, m); docs.set(k, n); }
   }
 
   // SIRE: todos los meses disponibles, por tipo + serie + número.
@@ -450,17 +461,85 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
       if (!alt) continue;
       const c = enSire.get(alt)!.c, k = `x|${kk}`;
       usados.add(alt); sueltos.set(k, alt); rescatados.add(k);
-      docs.set(k, { tipo: c.tipoDoc, serie: c.serie, numero: c.numero, documento: doc, fecha: ms[0].fecDoc || ms[0].fecReg, mes: ms[0].mes, base, glosa: ms[0].glosa, lineas: ms.length });
+      const nd: Doc = { tipo: c.tipoDoc, serie: c.serie, numero: c.numero, documento: doc, fecha: ms[0].fecDoc || ms[0].fecReg, mes: ms[0].mes, base, glosa: ms[0].glosa, lineas: ms.length, partes: [] };
+      for (const m of ms) sumar(nd, m);
+      docs.set(k, nd);
       for (const m of ms) otros.splice(otros.indexOf(m), 1);
     }
   }
+  // DOCUMENTO REPETIDO EN DOS ASIENTOS: si un comprobante figura en más de un asiento y la suma no es la del SIRE, pero
+  // una parte de esos asientos SÍ lo es, el asiento que sobra es otro comprobante digitado con este mismo número. Se separa
+  // para buscarle su comprobante real (paso siguiente).
+  for (const [k, d] of Array.from(docs)) {
+    const kS = enSire.has(k) ? k : sueltos.get(k);
+    if (!kS || d.partes.length < 2 || d.partes.length > 8) continue;
+    const v = valorSire(enSire.get(kS)!.c);
+    if (Math.abs(d.base - v) <= TOLERANCIA_INGRESO) continue;
+    const fS = enSire.get(kS)!.c.fecha, fSire = /^\d{4}-\d{2}-\d{2}/.test(fS) ? Date.parse(fS.slice(0, 10)) : 0;
+    let mejor: number[] | null = null;
+    for (let mask = 1; mask < (1 << d.partes.length) - 1; mask++) {
+      const idx = d.partes.map((_, i) => i).filter((i) => mask & (1 << i));
+      if (Math.abs(r2(idx.reduce((a, i) => a + d.partes[i].base, 0)) - v) > TOLERANCIA_INGRESO) continue;
+      // Entre varias formas de cuadrar: la que conserva más asientos y, si empatan, los de fecha más cercana a la del SIRE.
+      const lejos = (ii: number[]) => ii.reduce((a, i) => a + (/^\d{4}-\d{2}-\d{2}/.test(d.partes[i].fecha) && fSire ? Math.abs(Date.parse(d.partes[i].fecha.slice(0, 10)) - fSire) / 86400000 : 0), 0);
+      if (!mejor || idx.length > mejor.length || (idx.length === mejor.length && lejos(idx) < lejos(mejor))) mejor = idx;
+    }
+    if (!mejor) continue;
+    const quedan = mejor.map((i) => d.partes[i]), sobran = d.partes.filter((_, i) => !mejor!.includes(i));
+    const ref = quedan.map((x) => `${x.sub}-${x.comp}`).join(", ");
+    for (const x of sobran) docs.set(`dup|${k}|${x.sub}-${x.comp}`, { ...d, fecha: x.fecha, mes: x.mes, base: x.base, lineas: x.lineas, partes: [x], repetidoDe: ref });
+    d.partes = quedan; d.base = r2(quedan.reduce((a, x) => a + x.base, 0)); d.lineas = quedan.reduce((a, x) => a + x.lineas, 0);
+  }
+
+  // NÚMERO MAL DIGITADO: lo que queda solo en contabilidad se empareja con lo que queda solo en el SIRE cuando es el mismo
+  // tipo y serie, el mismo valor de venta y la fecha está a 5 días o menos; entre varios posibles, el número más parecido
+  // (caso real RTV: el SIRE tiene la boleta B002-9662 y contabilidad la registró como B002-9668). También la serie mal
+  // digitada (mismo número, otra serie). Queda como «Registrado con otro número (verificar)», no como faltante.
+  const otroNumero = new Map<string, string>();
+  {
+    const dias = (a: string, b: string) => (/^\d{4}-\d{2}-\d{2}/.test(a) && /^\d{4}-\d{2}-\d{2}/.test(b) ? Math.abs(Date.parse(a.slice(0, 10)) - Date.parse(b.slice(0, 10))) / 86400000 : 99);
+    const distintos = (a: string, b: string) => { const n = Math.max(a.length, b.length), x = a.padStart(n, "0"), y = b.padStart(n, "0"); let c = 0; for (let i = 0; i < n; i++) if (x[i] !== y[i]) c++; return c; };
+    const diaDe = (f: string) => (/^\d{4}-\d{2}-\d{2}/.test(f) ? Math.round(Date.parse(f.slice(0, 10)) / 86400000) : NaN);
+    const libresC = Array.from(docs).filter(([k]) => !enSire.has(k) && !sueltos.has(k));
+    if (libresC.length) {
+      const porSerie = new Map<string, string[]>(), porNum = new Map<string, string[]>();
+      for (const [k, sx] of enSire) {
+        if (usados.has(k) || !sx.c.tipoDoc || sx.c.tipoDoc === "0") continue;
+        // Por serie, importe redondeado al sol y día: con miles de comprobantes sueltos no se compara todo contra todo.
+        const a = `${sx.c.tipoDoc}|${sx.c.serie}|${Math.round(valorSire(sx.c))}|${diaDe(sx.c.fecha)}`, b = `${sx.c.tipoDoc}|${sx.c.numero}`;
+        porSerie.set(a, [...(porSerie.get(a) ?? []), k]); porNum.set(b, [...(porNum.get(b) ?? []), k]);
+      }
+      const pares: { kc: string; ks: string; p: number }[] = [];
+      for (const [kc, d] of libresC) {
+        const mios: { kc: string; ks: string; p: number }[] = [];
+        const sol = Math.round(d.base), dia = diaDe(d.fecha);
+        if (!Number.isNaN(dia)) for (let dd = 0; dd <= 5; dd++) for (const sg of dd ? [-1, 1] : [1]) for (const n of [sol - 1, sol, sol + 1]) {
+          // De cada día se miran a lo más 60 (si hay más sueltos iguales ese día, no es un error de digitación aislado).
+          for (const ks of (porSerie.get(`${d.tipo}|${d.serie}|${n}|${dia + sg * dd}`) ?? []).slice(0, 60)) {
+            const c = enSire.get(ks)!.c; if (Math.abs(valorSire(c) - d.base) > TOLERANCIA_INGRESO) continue;
+            mios.push({ kc, ks, p: distintos(d.numero, c.numero) * 10 + dd });
+          }
+        }
+        mios.sort((x, y) => x.p - y.p); pares.push(...mios.slice(0, 6)); // a lo más los 6 más parecidos de cada uno
+        for (const ks of porNum.get(`${d.tipo}|${d.numero}`) ?? []) {
+          const c = enSire.get(ks)!.c; if (c.serie === d.serie || Math.abs(valorSire(c) - d.base) > TOLERANCIA_INGRESO) continue;
+          const dd = dias(d.fecha, c.fecha); if (dd > 5) continue;
+          pares.push({ kc, ks, p: 5 + dd });
+        }
+      }
+      pares.sort((a, b) => a.p - b.p);
+      for (const x of pares) { if (otroNumero.has(x.kc) || usados.has(x.ks)) continue; otroNumero.set(x.kc, x.ks); usados.add(x.ks); }
+    }
+  }
+
   for (const [k, d] of docs) {
-    const kSire = enSire.has(k) ? k : sueltos.get(k);
+    const kSire = enSire.has(k) ? k : sueltos.get(k) ?? otroNumero.get(k);
     const s = kSire ? enSire.get(kSire) : undefined;
-    const porNumero = Boolean(s) && kSire !== k;
+    const porNumero = Boolean(s) && kSire !== k && !otroNumero.has(k);
     const base: FilaIngreso = {
       estado: "ok", tipo: d.tipo, serie: d.serie, numero: d.numero, documento: d.documento, fechaContable: d.fecha, mesRegistro: d.mes, baseContable: d.base, glosa: d.glosa, lineas: d.lineas,
       periodoSire: "", fechaSire: "", rucCliente: "", cliente: "", baseSire: null, igvSire: null, totalSire: null, diferencia: null, obs: "",
+      asiento: asientoDe(d), numeroContable: "",
     };
     if (s) {
       // Sin tipo en el SIRE no se sabe si es nota de crédito: toma el signo de contabilidad cuando el importe es el mismo.
@@ -470,8 +549,14 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
       base.baseSire = v; base.igvSire = fl * firmado(s.c, s.c.igv); base.totalSire = fl * firmado(s.c, s.c.total);
       base.diferencia = r2(d.base - v);
       base.estado = Math.abs(base.diferencia) <= TOLERANCIA_INGRESO ? "ok" : "dif-monto";
+      if (otroNumero.has(k)) {
+        // El comprobante real es el del SIRE; en contabilidad está con otro número (o serie).
+        base.estado = "num-distinto"; base.numeroContable = `${d.serie}-${d.numero}`;
+        base.tipo = s.c.tipoDoc; base.serie = s.c.serie; base.numero = s.c.numero;
+      }
       const perReg = `${anio}${String(d.mes).padStart(2, "0")}`;
       const notas: string[] = [];
+      if (base.estado === "num-distinto") notas.push(`Mismo importe y fecha cercana: en contabilidad figura como ${d.serie}-${d.numero}${base.asiento ? ` (asiento ${base.asiento})` : ""} y en el SIRE es ${s.c.serie}-${s.c.numero}. Posible número mal digitado.${d.repetidoDe ? ` El ${d.serie}-${d.numero} también está en el asiento ${d.repetidoDe}.` : ""}`);
       if (base.estado === "dif-monto") notas.push(Math.abs(Math.abs(d.base) - Math.abs(v)) <= TOLERANCIA_INGRESO ? "Mismo importe con signo contrario (revisar si es nota de crédito)." : `Contabilidad ${d.base.toFixed(2)} vs SIRE ${v.toFixed(2)}.`);
       if (rescatados.has(k)) notas.push(`Emparejado por serie, número e importe: en el reporte contable figura como «${d.documento || d.glosa}».`);
       else if (porNumero) notas.push(`En el SIRE figura con tipo de comprobante «${(s.c.tipoDoc || "0").padStart(2, "0")}»: se emparejó por serie y número.`);
@@ -484,7 +569,7 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
       const e1 = estadoMes.get(p1)?.estado, e2 = estadoMes.get(p2)?.estado;
       const verificable = (e1 === "ok" || e1 === "sin-movimiento") || (e2 === "ok" || e2 === "sin-movimiento");
       base.estado = verificable ? "solo-contable" : "sin-sire";
-      base.obs = verificable ? "Está en contabilidad y no en el SIRE de ese mes." : `Falta el Detalle SIRE de ${MESES_ES[Number(p1.slice(4)) - 1] ?? p1} ${p1.slice(0, 4)}: no se pudo verificar.`;
+      base.obs = d.repetidoDe ? `Documento repetido: el ${d.serie}-${d.numero} ya está en el asiento ${d.repetidoDe}; este asiento (${base.asiento}) no tiene comprobante en el SIRE.` : verificable ? "Está en contabilidad y no en el SIRE de ese mes." : `Falta el Detalle SIRE de ${MESES_ES[Number(p1.slice(4)) - 1] ?? p1} ${p1.slice(0, 4)}: no se pudo verificar.`;
     }
     filas.push(base);
   }
@@ -505,7 +590,7 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
     filas.push({
       estado: "falta-registrar", tipo: s.c.tipoDoc, serie: s.c.serie, numero: s.c.numero, documento: "", fechaContable: "", mesRegistro: 0, baseContable: null, glosa: "", lineas: 0,
       periodoSire: s.periodo, fechaSire: s.c.fecha, rucCliente: s.c.rucContraparte, cliente: s.c.razonSocial, baseSire: v, igvSire: firmado(s.c, s.c.igv), totalSire: firmado(s.c, s.c.total),
-      diferencia: r2(-v), obs: otra ? `Está en el reporte contable, pero en la cuenta ${otra} (no en la 70).` : "Está en el SIRE y no en la cuenta 70 del PDF.",
+      asiento: "", numeroContable: "", diferencia: r2(-v), obs: otra ? `Está en el reporte contable, pero en la cuenta ${otra} (no en la 70).` : "Está en el SIRE y no en la cuenta 70 del PDF.",
     });
   }
   const orden = (f: FilaIngreso) => `${f.periodoSire || `${anio}${String(f.mesRegistro).padStart(2, "0")}`}|${f.tipo.padStart(2, "0")}|${f.serie}|${f.numero.padStart(10, "0")}`;
@@ -517,7 +602,7 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
   const porMes: ResumenMes[] = Array.from(periodos).sort().map((periodo) => {
     const s = estadoMes.get(periodo);
     const m = Number(periodo.slice(4));
-    const r: ResumenMes = { periodo, mes: `${MESES_ES[m - 1] ?? periodo} ${periodo.slice(0, 4)}`, sire: s?.estado ?? "falta", nota: s?.nota ?? "", origen: s?.origen ?? "", guardado: s?.guardado ?? "", debePdf: null, haberPdf: null, netoPdf: null, difTotal: null, nContable: 0, baseContable: 0, nSire: 0, baseSire: 0, diferencia: 0, ok: 0, difMonto: 0, soloContable: 0, sinSire: 0, faltaRegistrar: 0, baseFalta: 0 };
+    const r: ResumenMes = { periodo, mes: `${MESES_ES[m - 1] ?? periodo} ${periodo.slice(0, 4)}`, sire: s?.estado ?? "falta", nota: s?.nota ?? "", origen: s?.origen ?? "", guardado: s?.guardado ?? "", debePdf: null, haberPdf: null, netoPdf: null, difTotal: null, nContable: 0, baseContable: 0, nSire: 0, baseSire: 0, diferencia: 0, ok: 0, difMonto: 0, numDistinto: 0, soloContable: 0, sinSire: 0, faltaRegistrar: 0, baseFalta: 0 };
     if (s?.estado === "ok") for (const c of s.comprobantes) { r.nSire++; r.baseSire += valorSire(c); }
     return r;
   });
@@ -528,7 +613,7 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
     if (rc && f.baseContable != null) { rc.nContable++; rc.baseContable += f.baseContable; }
     const r = idx.get(f.estado === "falta-registrar" ? f.periodoSire : pc) ?? rc;
     if (!r) continue;
-    if (f.estado === "ok") r.ok++; else if (f.estado === "dif-monto") r.difMonto++; else if (f.estado === "solo-contable") r.soloContable++; else if (f.estado === "sin-sire") r.sinSire++;
+    if (f.estado === "ok") r.ok++; else if (f.estado === "dif-monto") r.difMonto++; else if (f.estado === "num-distinto") r.numDistinto++; else if (f.estado === "solo-contable") r.soloContable++; else if (f.estado === "sin-sire") r.sinSire++;
     else { r.faltaRegistrar++; r.baseFalta += f.baseSire ?? 0; }
   }
   // «Total del Mes» del reporte (suma de las cuentas 70…): es el total del sistema contable contra el que se compara el SIRE.
@@ -561,7 +646,7 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
     resumen: {
       comprobantesContable: docs.size, baseContable: r2(Array.from(docs.values()).reduce((a, d) => a + d.base, 0)),
       comprobantesSire: enSire.size, baseSire: r2(Array.from(enSire.values()).reduce((a, s) => a + valorSire(s.c), 0)),
-      ok: cuenta("ok").length, difMonto: cuenta("dif-monto").length, soloContable: cuenta("solo-contable").length, sinSire: cuenta("sin-sire").length,
+      ok: cuenta("ok").length, difMonto: cuenta("dif-monto").length, numDistinto: cuenta("num-distinto").length, soloContable: cuenta("solo-contable").length, sinSire: cuenta("sin-sire").length,
       faltaRegistrar: falta.length, baseFaltaRegistrar: r2(falta.reduce((a, f) => a + (f.baseSire ?? 0), 0)), igvFaltaRegistrar: r2(falta.reduce((a, f) => a + (f.igvSire ?? 0), 0)), totalFaltaRegistrar: r2(falta.reduce((a, f) => a + (f.totalSire ?? 0), 0)),
       otros: otros.length, baseOtros: r2(otros.reduce((a, m) => a + m.haber - m.debe, 0)),
       lecturaCuadra: lect.totales.length > 0 && lect.totales.every((t) => t.cuadra), paginas: lect.paginas,

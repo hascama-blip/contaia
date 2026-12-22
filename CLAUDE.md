@@ -231,6 +231,18 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
     Probado: lector por posición = lector de texto en el PDF real de SLM (396 movimientos iguales, 7 totales) + glosa larga
     montada sobre Documento (7 comprobaciones); ruta 16; PDF de 1,000 páginas = 10.7 s y 417 MB.
     ⚠️ Falta confirmarlo con el PDF real de RTP (no se tiene): tras desplegar, julio debe dar ~4,979 comprobantes.
+  · **Número de comprobante MAL DIGITADO en contabilidad** (pedido del dueño; caso real RTV feb-2026: el SIRE tiene la boleta
+    B002-9662 del 25/02 por 29.66 y contabilidad la registró como «BVB0020009668» en el asiento 03-1352 del 26/02; salía
+    «falta registrar»). Estado nuevo `num-distinto` = «Registrado con otro número (verificar)», que NO cuenta como faltante.
+    En `conciliarIngresos`, tras el cruce exacto: (1) **documento repetido en dos asientos** (`Doc.partes` = un tramo por
+    Sub.-Comp.): si la suma no es la del SIRE pero una parte sí, el asiento que sobra se separa (`repetidoDe`; desempate por
+    fecha más cercana a la del SIRE); (2) lo suelto en contabilidad se empareja con lo suelto en el SIRE si es el mismo tipo
+    y serie, mismo valor de venta (±0.10) y fecha a ≤ 5 días, eligiendo el número más parecido (o misma numeración con otra
+    serie). Índice por serie + importe + día y a lo más 60 por día (20,000 sueltos por lado = 3.4 s). La fila muestra el
+    comprobante del SIRE, cómo figura en contabilidad (`numeroContable`) y el **asiento** (`asiento` = "Sub.-Comp.", la
+    columna «Comprobante» de StarSoft) para ubicarlo; el asiento sale también en las demás listas y en el Excel (columnas
+    al final + hoja «Con otro número»). Si el asiento repetido no tiene comprobante libre en el SIRE queda «solo en
+    contabilidad» con la nota «Documento repetido…». Probado: 10 comprobaciones + las 51 anteriores + ruta 16.
 - **Empresas de SIMULACIÓN** (`src/lib/demo.ts`, `demoRutas.ts`, panel `DemoSupremo.tsx` en Supremo,
   `/api/demo`): 4 empresas ficticias (RUC 20 sana, RUC 20 con riesgos, RUC 10 con negocio, RUC 10
   sin negocio) con datos en todos los módulos (SUNAT, SIRE resumen/detalle/estado, buzón, DJ mensual
