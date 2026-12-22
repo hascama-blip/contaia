@@ -7,13 +7,13 @@ import { unzipSync } from "fflate";
 // de TODOS los meses. Se sube un ZIP con todo o varios archivos; cada empresa se reconoce por su nombre.
 // El informe termina con los comprobantes que FALTAN REGISTRAR (están en el SIRE y no en contabilidad).
 
-interface Fila { estado: string; tipo: string; serie: string; numero: string; documento: string; fechaContable: string; mesRegistro: number; baseContable: number | null; periodoSire: string; fechaSire: string; rucCliente: string; cliente: string; baseSire: number | null; igvSire: number | null; totalSire: number | null; diferencia: number | null; obs: string }
+interface Fila { estado: string; tipo: string; serie: string; numero: string; documento: string; fechaContable: string; mesRegistro: number; baseContable: number | null; periodoSire: string; fechaSire: string; rucCliente: string; cliente: string; baseSire: number | null; igvSire: number | null; totalSire: number | null; diferencia: number | null; obs: string; asiento?: string; numeroContable?: string }
 interface Lista { total: number; filas: Fila[] }
-interface Mes { periodo: string; mes: string; sire: string; nota: string; origen: string; guardado: string; debePdf: number | null; haberPdf: number | null; netoPdf: number | null; difTotal: number | null; nContable: number; baseContable: number; nSire: number; baseSire: number; diferencia: number; ok: number; difMonto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFalta: number }
+interface Mes { periodo: string; mes: string; sire: string; nota: string; origen: string; guardado: string; debePdf: number | null; haberPdf: number | null; netoPdf: number | null; difTotal: number | null; nContable: number; baseContable: number; nSire: number; baseSire: number; diferencia: number; ok: number; difMonto: number; numDistinto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFalta: number }
 interface Empresa {
   clave: string; empresa: string; ruc: string; clienteId: string | null; excel: string; sireMasAntiguo: string; archivos: string[]; sireSubido: number; sireGuardado: number; titulo: string; anio: number; cuentas: string[]; avisos: string[]; otros: number;
-  resumen: { comprobantesContable: number; baseContable: number; comprobantesSire: number; baseSire: number; ok: number; difMonto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFaltaRegistrar: number; igvFaltaRegistrar: number; totalFaltaRegistrar: number; otros: number; baseOtros: number; lecturaCuadra: boolean; paginas: number };
-  porMes: Mes[]; diferencias: Lista; soloContable: Lista; faltan: Lista;
+  resumen: { comprobantesContable: number; baseContable: number; comprobantesSire: number; baseSire: number; ok: number; difMonto: number; numDistinto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFaltaRegistrar: number; igvFaltaRegistrar: number; totalFaltaRegistrar: number; otros: number; baseOtros: number; lecturaCuadra: boolean; paginas: number };
+  porMes: Mes[]; diferencias: Lista; soloContable: Lista; faltan: Lista; otroNumero?: Lista;
 }
 interface Resultado { archivos: number; avisos: string[]; empresas: Empresa[]; descarga: { nombre: string; tipo: string; b64: string } }
 
@@ -33,7 +33,7 @@ const SIT: Record<string, { t: string; c: string }> = {
   falta: { t: "Falta el SIRE", c: "bg-red-100 text-red-700" }, incompleto: { t: "SIRE incompleto", c: "bg-red-100 text-red-700" }, ilegible: { t: "SIRE ilegible", c: "bg-red-100 text-red-700" },
 };
 
-function Tabla({ lista, modo }: { lista: Lista; modo: "faltan" | "contable" | "dif" }) {
+function Tabla({ lista, modo }: { lista: Lista; modo: "faltan" | "contable" | "dif" | "otro" }) {
   if (!lista.total) return null;
   return (
     <>
@@ -41,8 +41,9 @@ function Tabla({ lista, modo }: { lista: Lista; modo: "faltan" | "contable" | "d
         <table className="min-w-full text-[12px]">
           <thead className="sticky top-0 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
             <tr>
-              <th className="px-2 py-1.5 text-left">Comprobante</th>
-              {modo !== "faltan" && <><th className="px-2 py-1.5 text-left">Fecha contable</th><th className="px-2 py-1.5 text-right">Valor venta contable</th></>}
+              <th className="px-2 py-1.5 text-left">{modo === "otro" ? "Comprobante en el SIRE" : "Comprobante"}</th>
+              {modo === "otro" && <th className="px-2 py-1.5 text-left">En contabilidad figura como</th>}
+              {modo !== "faltan" && <><th className="px-2 py-1.5 text-left" title="Sub.-Comp. del sistema contable">Asiento</th><th className="px-2 py-1.5 text-left">Fecha contable</th><th className="px-2 py-1.5 text-right">Valor venta contable</th></>}
               {modo !== "contable" && <><th className="px-2 py-1.5 text-left">SIRE</th><th className="px-2 py-1.5 text-left">Cliente</th><th className="px-2 py-1.5 text-right">Valor venta SIRE</th></>}
               {modo === "faltan" && <><th className="px-2 py-1.5 text-right">IGV</th><th className="px-2 py-1.5 text-right">Total</th></>}
               {modo === "dif" && <th className="px-2 py-1.5 text-right">Diferencia</th>}
@@ -52,8 +53,9 @@ function Tabla({ lista, modo }: { lista: Lista; modo: "faltan" | "contable" | "d
           <tbody className="divide-y divide-slate-100">
             {lista.filas.map((f, i) => (
               <tr key={i}>
-                <td className="whitespace-nowrap px-2 py-1 font-medium text-slate-800">{TIPO[f.tipo] ?? (f.tipo && f.tipo !== "0" ? `Tipo ${f.tipo}` : "Tipo 00")} {f.serie}-{f.numero}{f.documento && <span className="ml-1 font-normal text-slate-400" title="Como figura en el reporte contable">{f.documento}</span>}</td>
-                {modo !== "faltan" && <><td className="px-2 py-1 text-slate-600">{dmy(f.fechaContable)}</td><td className="px-2 py-1 text-right tabular-nums">{S(f.baseContable)}</td></>}
+                <td className="whitespace-nowrap px-2 py-1 font-medium text-slate-800">{TIPO[f.tipo] ?? (f.tipo && f.tipo !== "0" ? `Tipo ${f.tipo}` : "Tipo 00")} {f.serie}-{f.numero}{modo !== "otro" && f.documento && <span className="ml-1 font-normal text-slate-400" title="Como figura en el reporte contable">{f.documento}</span>}</td>
+                {modo === "otro" && <td className="whitespace-nowrap px-2 py-1 font-semibold text-violet-700">{f.numeroContable} <span className="font-normal text-slate-400">{f.documento}</span></td>}
+                {modo !== "faltan" && <><td className="whitespace-nowrap px-2 py-1 text-slate-600">{f.asiento || "—"}</td><td className="px-2 py-1 text-slate-600">{dmy(f.fechaContable)}</td><td className="px-2 py-1 text-right tabular-nums">{S(f.baseContable)}</td></>}
                 {modo !== "contable" && <><td className="whitespace-nowrap px-2 py-1 text-slate-600">{dmy(f.fechaSire)} · {per(f.periodoSire)}</td><td className="px-2 py-1 text-slate-600">{f.rucCliente ? `${f.rucCliente} · ` : ""}{f.cliente || "—"}</td><td className="px-2 py-1 text-right tabular-nums">{S(f.baseSire)}</td></>}
                 {modo === "faltan" && <><td className="px-2 py-1 text-right tabular-nums">{S(f.igvSire)}</td><td className="px-2 py-1 text-right tabular-nums">{S(f.totalSire)}</td></>}
                 {modo === "dif" && <td className="px-2 py-1 text-right font-semibold tabular-nums text-amber-700">{S(f.diferencia)}</td>}
@@ -193,7 +195,7 @@ export default function IngresosSireRtp() {
                 {[
                   { t: "Comprobantes en contabilidad", v: N(e.resumen.comprobantesContable), s: `S/ ${S(e.resumen.baseContable)}`, c: "text-slate-800" },
                   { t: "Comprobantes en el SIRE", v: N(e.resumen.comprobantesSire), s: `S/ ${S(e.resumen.baseSire)}`, c: "text-slate-800" },
-                  { t: "Conciliados", v: N(e.resumen.ok), s: `${N(e.resumen.difMonto)} con diferencia de monto`, c: "text-emerald-700" },
+                  { t: "Conciliados", v: N(e.resumen.ok), s: `${N(e.resumen.difMonto)} con diferencia de monto${e.resumen.numDistinto ? ` · ${N(e.resumen.numDistinto)} con otro número` : ""}`, c: "text-emerald-700" },
                   { t: "Solo en contabilidad", v: N(e.resumen.soloContable), s: e.resumen.sinSire ? `${N(e.resumen.sinSire)} sin SIRE del mes` : "no están en el SIRE", c: "text-blue-700" },
                   { t: "Faltan registrar", v: N(e.resumen.faltaRegistrar), s: `S/ ${S(e.resumen.baseFaltaRegistrar)} sin IGV`, c: e.resumen.faltaRegistrar ? "text-red-700" : "text-emerald-700" },
                 ].map((k) => (
@@ -272,6 +274,11 @@ export default function IngresosSireRtp() {
               <p className="text-[11px] text-slate-500">«Total sistema contable» es el <strong>Total del Mes</strong> que imprime el reporte (Haber − Debe); «Total SIRE» es el valor de venta (sin IGV) de los comprobantes del SIRE de ese mes. Para el cruce solo se usan las columnas Documento, fecha del documento, Debe y Haber del reporte.</p>
 
               {e.diferencias.total > 0 && <div><h4 className="mb-1 text-sm font-semibold text-amber-700">Con diferencia de monto ({N(e.diferencias.total)})</h4><Tabla lista={e.diferencias} modo="dif" /></div>}
+              {(e.otroNumero?.total ?? 0) > 0 && <div className="rounded-lg border border-violet-200 bg-violet-50/40 p-3">
+                <h4 className="text-sm font-semibold text-violet-800">Registrados con otro número: verificar digitación ({N(e.otroNumero!.total)})</h4>
+                <p className="mb-2 text-xs text-slate-600">Están en el SIRE y contabilidad tiene un asiento del mismo tipo y serie, el mismo importe y fecha cercana, pero con otro número. No se cuentan como faltantes: revisa en el sistema contable el asiento indicado.</p>
+                <Tabla lista={e.otroNumero!} modo="otro" />
+              </div>}
               {e.soloContable.total > 0 && <div><h4 className="mb-1 text-sm font-semibold text-blue-700">Solo en contabilidad, no están en el SIRE ({N(e.soloContable.total)})</h4><Tabla lista={e.soloContable} modo="contable" /></div>}
               {e.otros > 0 && <p className="text-xs text-slate-500">{N(e.otros)} movimiento(s) de la cuenta no son comprobantes de venta (ajustes u otros): están en la hoja «Otros movimientos» del Excel.</p>}
 
