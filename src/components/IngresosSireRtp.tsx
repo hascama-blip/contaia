@@ -46,18 +46,18 @@ function Tabla({ lista, modo }: { lista: Lista; modo: "faltan" | "contable" | "d
               {modo !== "contable" && <><th className="px-2 py-1.5 text-left">SIRE</th><th className="px-2 py-1.5 text-left">Cliente</th><th className="px-2 py-1.5 text-right">Valor venta SIRE</th></>}
               {modo === "faltan" && <><th className="px-2 py-1.5 text-right">IGV</th><th className="px-2 py-1.5 text-right">Total</th></>}
               {modo === "dif" && <th className="px-2 py-1.5 text-right">Diferencia</th>}
-              {modo !== "faltan" && <th className="px-2 py-1.5 text-left">Observación</th>}
+              <th className="px-2 py-1.5 text-left">Observación</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {lista.filas.map((f, i) => (
               <tr key={i}>
-                <td className="whitespace-nowrap px-2 py-1 font-medium text-slate-800">{TIPO[f.tipo] ?? (f.tipo && f.tipo !== "0" ? `Tipo ${f.tipo}` : "Tipo 00")} {f.serie}-{f.numero}</td>
+                <td className="whitespace-nowrap px-2 py-1 font-medium text-slate-800">{TIPO[f.tipo] ?? (f.tipo && f.tipo !== "0" ? `Tipo ${f.tipo}` : "Tipo 00")} {f.serie}-{f.numero}{f.documento && <span className="ml-1 font-normal text-slate-400" title="Como figura en el reporte contable">{f.documento}</span>}</td>
                 {modo !== "faltan" && <><td className="px-2 py-1 text-slate-600">{dmy(f.fechaContable)}</td><td className="px-2 py-1 text-right tabular-nums">{S(f.baseContable)}</td></>}
                 {modo !== "contable" && <><td className="whitespace-nowrap px-2 py-1 text-slate-600">{dmy(f.fechaSire)} · {per(f.periodoSire)}</td><td className="px-2 py-1 text-slate-600">{f.rucCliente ? `${f.rucCliente} · ` : ""}{f.cliente || "—"}</td><td className="px-2 py-1 text-right tabular-nums">{S(f.baseSire)}</td></>}
                 {modo === "faltan" && <><td className="px-2 py-1 text-right tabular-nums">{S(f.igvSire)}</td><td className="px-2 py-1 text-right tabular-nums">{S(f.totalSire)}</td></>}
                 {modo === "dif" && <td className="px-2 py-1 text-right font-semibold tabular-nums text-amber-700">{S(f.diferencia)}</td>}
-                {modo !== "faltan" && <td className="px-2 py-1 text-slate-500">{f.obs}</td>}
+                <td className="px-2 py-1 text-slate-500">{modo === "faltan" && !/otra cuenta|cuenta \d/.test(f.obs) ? "" : f.obs}</td>
               </tr>
             ))}
           </tbody>
