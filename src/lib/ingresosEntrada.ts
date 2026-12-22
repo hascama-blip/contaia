@@ -11,9 +11,9 @@
 // Luego cada empresa se cruza con SU Detalle SIRE: el subido en este envío y, para los meses que falten, el
 // guardado en el módulo Detalle SIRE del cliente con la misma razón social.
 
-import { leerMovimientosCuenta, leerMovimientosMatriz, type LecturaMovimientos } from "./ingresosPdf";
+import { leerMovimientosCuenta, leerMovimientosMatriz, leerMovimientosPalabras, type LecturaMovimientos } from "./ingresosPdf";
 import { sireDesdeDetalle, type SireLeido } from "./conciliacionSire";
-import { textoLayoutPdfGrande } from "./pdfLayout";
+import { paginasBBox, textoLayoutPdfGrande } from "./pdfLayout";
 import { cargarLibro, matrizDeHoja } from "./xlsxIO";
 import { descomprimirSeguro } from "./zip";
 
@@ -59,9 +59,19 @@ export async function leerEntradasIngresos(subidos: ArchivoEntrada[]): Promise<E
     const nombre = base(a.nombre), ruta = a.nombre;
     try {
       if (/\.pdf$/i.test(nombre)) {
-        const texto = await textoLayoutPdfGrande(a.data);
-        if (!texto.trim()) { avisos.push(`"${ruta}": no se pudo leer el texto del PDF (¿es una imagen escaneada?).`); continue; }
-        const l = leerMovimientosCuenta(texto);
+        // 1.º por la POSICIÓN de cada palabra (exacto aunque una glosa larga se monte sobre la columna Documento);
+        // si esa lectura no cuadra con los totales del reporte, se prueba el texto en líneas y se usa la mejor.
+        const buena = (x: LecturaMovimientos | null) => Boolean(x && x.movimientos.length && x.totales.length && x.totales.every((t) => t.cuadra));
+        const reconocidos = (x: LecturaMovimientos) => x.movimientos.filter((m) => /^(BV|FT|CC|NC|ND|FA|BO|TK)[A-Z0-9]{4}\d{1,8}$/.test(m.documento)).length;
+        let l: LecturaMovimientos | null = null;
+        try { l = await leerMovimientosPalabras(paginasBBox(a.data)); } catch { l = null; }
+        if (!buena(l)) {
+          const texto = await textoLayoutPdfGrande(a.data);
+          if (!texto.trim() && !l?.movimientos.length) { avisos.push(`"${ruta}": no se pudo leer el texto del PDF (¿es una imagen escaneada?).`); continue; }
+          const l2 = texto.trim() ? leerMovimientosCuenta(texto) : null;
+          if (l2 && (!l || !l.movimientos.length || buena(l2) || (!l.totales.some((t) => t.cuadra) && reconocidos(l2) > reconocidos(l)))) l = l2;
+        }
+        if (!l) continue;
         if (!l.movimientos.length) { avisos.push(`"${ruta}": no es un reporte de movimientos por cuenta (no se encontraron líneas con Documento y Debe/Haber).`); continue; }
         out.contables.push({ ...l, empresa: l.empresa || nombre.replace(/\.[^.]+$/, ""), archivo: ruta });
       } else if (/\.xls[xm]$/i.test(nombre)) {

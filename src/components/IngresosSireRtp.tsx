@@ -9,7 +9,7 @@ import { unzipSync } from "fflate";
 
 interface Fila { estado: string; tipo: string; serie: string; numero: string; documento: string; fechaContable: string; mesRegistro: number; baseContable: number | null; periodoSire: string; fechaSire: string; rucCliente: string; cliente: string; baseSire: number | null; igvSire: number | null; totalSire: number | null; diferencia: number | null; obs: string }
 interface Lista { total: number; filas: Fila[] }
-interface Mes { periodo: string; mes: string; sire: string; nota: string; origen: string; guardado: string; nContable: number; baseContable: number; nSire: number; baseSire: number; diferencia: number; ok: number; difMonto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFalta: number }
+interface Mes { periodo: string; mes: string; sire: string; nota: string; origen: string; guardado: string; debePdf: number | null; haberPdf: number | null; netoPdf: number | null; difTotal: number | null; nContable: number; baseContable: number; nSire: number; baseSire: number; diferencia: number; ok: number; difMonto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFalta: number }
 interface Empresa {
   clave: string; empresa: string; ruc: string; clienteId: string | null; excel: string; sireMasAntiguo: string; archivos: string[]; sireSubido: number; sireGuardado: number; titulo: string; anio: number; cuentas: string[]; avisos: string[]; otros: number;
   resumen: { comprobantesContable: number; baseContable: number; comprobantesSire: number; baseSire: number; ok: number; difMonto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFaltaRegistrar: number; igvFaltaRegistrar: number; totalFaltaRegistrar: number; otros: number; baseOtros: number; lecturaCuadra: boolean; paginas: number };
@@ -219,20 +219,29 @@ export default function IngresosSireRtp() {
               <div className="sin-barra overflow-auto rounded-lg border border-slate-200">
                 <table className="min-w-full text-[12px]">
                   <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                    <tr><th className="px-2 py-1.5 text-left">Mes</th><th className="px-2 py-1.5 text-right">Comprob. contab.</th><th className="px-2 py-1.5 text-right">Valor venta contab.</th><th className="px-2 py-1.5 text-right">Comprob. SIRE</th><th className="px-2 py-1.5 text-right">Valor venta SIRE</th><th className="px-2 py-1.5 text-right">Diferencia</th><th className="px-2 py-1.5 text-right">Concil.</th><th className="px-2 py-1.5 text-right">Dif.</th><th className="px-2 py-1.5 text-right">Solo contab.</th><th className="px-2 py-1.5 text-right">Faltan registrar</th><th className="px-2 py-1.5 text-left">SIRE del mes</th><th className="px-2 py-1.5 text-left">SIRE guardado el</th></tr>
+                    <tr>
+                      <th className="px-2 py-1.5 text-left">Mes</th><th className="px-2 py-1.5 text-right">Comprob. contab.</th>
+                      <th className="px-2 py-1.5 text-right" title="«Total del Mes» que imprime el reporte del sistema contable">Debe (reporte)</th><th className="px-2 py-1.5 text-right">Haber (reporte)</th>
+                      <th className="px-2 py-1.5 text-right" title="Haber − Debe del «Total del Mes» del reporte">Total sistema contable</th>
+                      <th className="px-2 py-1.5 text-right">Comprob. SIRE</th><th className="px-2 py-1.5 text-right">Total SIRE (valor venta)</th><th className="px-2 py-1.5 text-right">Diferencia</th>
+                      <th className="px-2 py-1.5 text-right">Concil.</th><th className="px-2 py-1.5 text-right">Dif.</th><th className="px-2 py-1.5 text-right">Solo contab.</th><th className="px-2 py-1.5 text-right">Faltan registrar</th>
+                      <th className="px-2 py-1.5 text-left">SIRE del mes</th><th className="px-2 py-1.5 text-left">SIRE guardado el</th>
+                    </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {e.porMes.map((m) => {
                       const hay = m.sire === "ok" || m.sire === "sin-movimiento";
                       return (
                         <tr key={m.periodo}>
-                          <td className="px-2 py-1 font-medium text-slate-800">{m.mes}</td>
-                          <td className="px-2 py-1 text-right tabular-nums">{N(m.nContable)}</td><td className="px-2 py-1 text-right tabular-nums">{S(m.baseContable)}</td>
-                          <td className="px-2 py-1 text-right tabular-nums">{hay ? N(m.nSire) : "—"}</td><td className="px-2 py-1 text-right tabular-nums">{hay ? S(m.baseSire) : "—"}</td>
-                          <td className={`px-2 py-1 text-right tabular-nums ${hay && Math.abs(m.diferencia) > 0.1 ? "font-semibold text-amber-700" : ""}`}>{hay ? S(m.diferencia) : "—"}</td>
+                          <td className="whitespace-nowrap px-2 py-1 font-medium text-slate-800">{m.mes}</td>
+                          <td className="px-2 py-1 text-right tabular-nums">{N(m.nContable)}</td>
+                          <td className="px-2 py-1 text-right tabular-nums text-slate-500">{S(m.debePdf)}</td><td className="px-2 py-1 text-right tabular-nums text-slate-500">{S(m.haberPdf)}</td>
+                          <td className="px-2 py-1 text-right font-semibold tabular-nums">{S(m.netoPdf ?? m.baseContable)}</td>
+                          <td className="px-2 py-1 text-right tabular-nums">{hay ? N(m.nSire) : "—"}</td><td className="px-2 py-1 text-right font-semibold tabular-nums">{hay ? S(m.baseSire) : "—"}</td>
+                          <td className={`px-2 py-1 text-right tabular-nums ${m.difTotal != null && Math.abs(m.difTotal) > 1 ? "font-semibold text-amber-700" : "text-emerald-700"}`}>{S(m.difTotal)}</td>
                           <td className="px-2 py-1 text-right tabular-nums text-emerald-700">{N(m.ok)}</td><td className="px-2 py-1 text-right tabular-nums">{N(m.difMonto)}</td><td className="px-2 py-1 text-right tabular-nums">{N(m.soloContable + m.sinSire)}</td>
                           <td className={`px-2 py-1 text-right font-semibold tabular-nums ${m.faltaRegistrar ? "text-red-700" : "text-slate-400"}`}>{N(m.faltaRegistrar)}</td>
-                          <td className="px-2 py-1"><span className={`rounded px-2 py-0.5 text-[10px] font-bold ${SIT[m.sire]?.c ?? ""}`}>{SIT[m.sire]?.t ?? m.sire}</span>{m.nota && !hay && <span className="ml-1 text-[11px] text-slate-400">{m.nota}</span>}</td>
+                          <td className="px-2 py-1"><span className={`whitespace-nowrap rounded px-2 py-0.5 text-[10px] font-bold ${SIT[m.sire]?.c ?? ""}`}>{SIT[m.sire]?.t ?? m.sire}</span>{m.nota && !hay && <span className="ml-1 text-[11px] text-slate-400">{m.nota}</span>}</td>
                           <td className="whitespace-nowrap px-2 py-1 text-[11px]">
                             {m.origen === "subido" ? <span className="text-slate-500">Subido en este envío</span>
                               : m.guardado ? <><span className="text-slate-600">{cuando(m.guardado)}</span> <span className={diasDesde(m.guardado) === 0 ? "font-semibold text-emerald-700" : "font-semibold text-amber-700"}>· {hace(m.guardado)}</span></>
@@ -241,9 +250,26 @@ export default function IngresosSireRtp() {
                         </tr>
                       );
                     })}
+                    {(() => {
+                      const con = e.porMes.filter((m) => m.sire === "ok" || m.sire === "sin-movimiento");
+                      const sum = (f: (m: Mes) => number) => e.porMes.reduce((a, m) => a + f(m), 0);
+                      return (
+                        <tr className="bg-slate-50 font-semibold">
+                          <td className="px-2 py-1.5 text-slate-800">Total</td>
+                          <td className="px-2 py-1.5 text-right tabular-nums">{N(sum((m) => m.nContable))}</td>
+                          <td className="px-2 py-1.5 text-right tabular-nums">{S(sum((m) => m.debePdf ?? 0))}</td><td className="px-2 py-1.5 text-right tabular-nums">{S(sum((m) => m.haberPdf ?? 0))}</td>
+                          <td className="px-2 py-1.5 text-right tabular-nums">{S(sum((m) => m.netoPdf ?? m.baseContable))}</td>
+                          <td className="px-2 py-1.5 text-right tabular-nums">{N(con.reduce((a, m) => a + m.nSire, 0))}</td><td className="px-2 py-1.5 text-right tabular-nums">{S(con.reduce((a, m) => a + m.baseSire, 0))}</td>
+                          <td className="px-2 py-1.5 text-right tabular-nums">{S(con.reduce((a, m) => a + (m.difTotal ?? 0), 0))}</td>
+                          <td className="px-2 py-1.5 text-right tabular-nums">{N(sum((m) => m.ok))}</td><td className="px-2 py-1.5 text-right tabular-nums">{N(sum((m) => m.difMonto))}</td><td className="px-2 py-1.5 text-right tabular-nums">{N(sum((m) => m.soloContable + m.sinSire))}</td>
+                          <td className="px-2 py-1.5 text-right tabular-nums">{N(sum((m) => m.faltaRegistrar))}</td><td colSpan={2}></td>
+                        </tr>
+                      );
+                    })()}
                   </tbody>
                 </table>
               </div>
+              <p className="text-[11px] text-slate-500">«Total sistema contable» es el <strong>Total del Mes</strong> que imprime el reporte (Haber − Debe); «Total SIRE» es el valor de venta (sin IGV) de los comprobantes del SIRE de ese mes. Para el cruce solo se usan las columnas Documento, fecha del documento, Debe y Haber del reporte.</p>
 
               {e.diferencias.total > 0 && <div><h4 className="mb-1 text-sm font-semibold text-amber-700">Con diferencia de monto ({N(e.diferencias.total)})</h4><Tabla lista={e.diferencias} modo="dif" /></div>}
               {e.soloContable.total > 0 && <div><h4 className="mb-1 text-sm font-semibold text-blue-700">Solo en contabilidad, no están en el SIRE ({N(e.soloContable.total)})</h4><Tabla lista={e.soloContable} modo="contable" /></div>}

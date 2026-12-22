@@ -149,6 +149,92 @@ export function leerMovimientosCuenta(texto: string): LecturaMovimientos {
   return out;
 }
 
+// ---- Lectura por POSICIÓN de cada palabra (la principal para el PDF) -------------------------------------------
+// En el PDF cada registro es UNA línea y cada dato está en su columna. La glosa se ve recortada en pantalla, pero su
+// texto completo sigue en el archivo: si es larga («REVISION TECNICA VEHICULAR…», «ORDEN DE COMPRA N-…») se monta sobre
+// las columnas Anexo y Documento. Al pasar el PDF a texto en líneas, el código del comprobante queda revuelto con esa
+// glosa y se pierde (caso real RTP: en julio se reconocían 3,135 de 4,979 comprobantes). Leyendo cada palabra con su
+// caja, el documento se toma por su COLUMNA (y por su letra, más pequeña que la de la glosa), sin importar qué tenga encima.
+
+export interface Palabra { x0: number; y0: number; x1: number; y1: number; t: string }
+const RE_IMPORTE = /^-?[\d,]*\d\.\d{2}$/, RE_FECHA = /^\d{2}\/\d{2}\/\d{4}$/, RE_HORA_P = /^(\d{1,2}:\d{2}(:\d{2})?([ap]\.?\s?m\.?)?|[ap]\.?m\.?)$/i;
+
+/** Lee el reporte a partir de las palabras de cada página con su posición. */
+export async function leerMovimientosPalabras(paginas: AsyncIterable<Palabra[]>): Promise<LecturaMovimientos> {
+  const out: LecturaMovimientos = { empresa: "", titulo: "", anio: 0, mesIni: 0, mesFin: 0, paginas: 0, cuentas: [], movimientos: [], totales: [], avisos: [] };
+  let cuenta = "", mesSeccion = 0, sinMonto = 0, sinColumnas = 0;
+  // Columnas (se leen de los títulos de cada página): inicio de Documento, de su fecha, del Anexo y de Debe / Haber.
+  let col: { anexo: number; doc: number; fecDoc: number; debe: number; haber: number } | null = null;
+  const suma = new Map<string, { debe: number; haber: number }>();
+  for await (const palabras of paginas) {
+    out.paginas++;
+    // Filas: palabras con casi la misma altura en la página.
+    const orden = [...palabras].sort((a, b) => (a.y0 + a.y1) - (b.y0 + b.y1));
+    const filas: Palabra[][] = [];
+    let yFila = -99;
+    for (const w of orden) { const y = (w.y0 + w.y1) / 2; if (y - yFila > 3.2) { filas.push([w]); yFila = y; } else filas[filas.length - 1].push(w); }
+    for (const fila of filas) {
+      fila.sort((a, b) => a.x0 - b.x0);
+      const txt = fila.map((w) => w.t).join(" ");
+      const iPag = fila.findIndex((w) => /^Pag\.?$/i.test(w.t));
+      if (iPag >= 0) { if (!out.empresa) out.empresa = fila.filter((w) => w.x1 < fila[iPag].x0 - 20 && w.x0 < 300).map((w) => w.t).join(" ").trim(); continue; }
+      const hDebe = fila.find((w) => w.t === "Debe"), hHaber = fila.find((w) => w.t === "Haber"), hDoc = fila.find((w) => w.t === "Documento");
+      if (hDebe && hHaber && hDoc) {
+        const hFec = fila.find((w) => /^Fec\.?$/.test(w.t) && w.x0 > hDoc.x1 - 2), hAnexo = fila.find((w) => w.t === "Anexo");
+        col = { anexo: hAnexo?.x0 ?? hDoc.x0 - 42, doc: hDoc.x0, fecDoc: hFec?.x0 ?? hDoc.x1 + 8, debe: hDebe.x0, haber: hHaber.x0 };
+        continue;
+      }
+      if (/MOVIMIENTOS ACUMULADO|Moneda (Nacional|Extranjera)/i.test(txt) || /^(Fecha|Hora)\s*:/.test(txt)) continue;
+      const tit = /^([A-ZÁÉÍÓÚ]+)(?:\s+A\s+([A-ZÁÉÍÓÚ]+))?\s+(20\d{2})\b/.exec(txt);
+      if (tit && mesDe(tit[1])) { if (!out.anio) { out.titulo = `${tit[1]}${tit[2] ? ` A ${tit[2]}` : ""} ${tit[3]}`; out.anio = Number(tit[3]); out.mesIni = mesDe(tit[1]); out.mesFin = mesDe(tit[2] ?? tit[1]) || out.mesIni; } continue; }
+      const c = /^CUENTA\s*:\s*(\d+)\s*-?\s*(.*)$/i.exec(txt);
+      if (c) { cuenta = c[1]; mesSeccion = 0; if (!out.cuentas.some((x) => x.cuenta === cuenta)) out.cuentas.push({ cuenta, nombre: c[2].trim() }); continue; }
+      const ms = /^MES\s*:\s*([A-Za-zÁÉÍÓÚáéíóú]+)/.exec(txt);
+      if (ms) { mesSeccion = mesDe(ms[1]); suma.set(`${cuenta}|${mesSeccion}`, { debe: 0, haber: 0 }); continue; }
+      const tm = /Total del Mes\s+([A-Za-zÁÉÍÓÚáéíóú]+)\s+(-?[\d,]*\d\.\d{2})\s+(-?[\d,]*\d\.\d{2})\s*$/i.exec(txt);
+      if (tm) {
+        const mes = mesDe(tm[1]) || mesSeccion, sm = suma.get(`${cuenta}|${mes}`) ?? { debe: 0, haber: 0 };
+        const t: TotalMes = { cuenta, mes, debe: r2(sm.debe), haber: r2(sm.haber), debePdf: num(tm[2]), haberPdf: num(tm[3]), cuadra: false };
+        t.cuadra = Math.abs(t.debe - t.debePdf) < 0.015 && Math.abs(t.haber - t.haberPdf) < 0.015;
+        out.totales.push(t); continue;
+      }
+      if (/TOTAL (MOVIMIENTO CUENTA|GENERAL DE MOVIMIENTOS)/i.test(txt)) continue;
+      // Registro: empieza con Mes · Sub. · Comp. · Sec. (cuatro números).
+      if (fila.length < 6 || !/^\d{1,2}$/.test(fila[0].t) || !/^\d{2}$/.test(fila[1].t) || !/^\d+$/.test(fila[2].t) || !/^\d+$/.test(fila[3].t)) continue;
+      if (!col) { sinColumnas++; continue; }
+      const k = col, alto = fila[0].y1 - fila[0].y0, resto = fila.slice(4);
+      const fechas = resto.filter((w) => RE_FECHA.test(w.t));
+      const fReg = fechas.find((w) => w.x0 < k.anexo - 20) ?? fechas[0];
+      const fDoc = fechas.filter((w) => w !== fReg && w.x0 >= k.doc + 20).pop();
+      // Importe: el número con 2 decimales que termina más a la derecha, en la zona de Debe / Haber.
+      const importes = resto.filter((w) => RE_IMPORTE.test(w.t) && w.x1 > k.debe && Math.abs((w.y1 - w.y0) - alto) < 1.2);
+      const iHaber = importes.filter((w) => w.x1 >= k.haber).pop(), iDebe = importes.filter((w) => w.x1 < k.haber).pop();
+      if (!iHaber && !iDebe) { sinMonto++; continue; }
+      const debe = iDebe ? num(iDebe.t) : 0, haber = iHaber ? num(iHaber.t) : 0;
+      // Documento: lo que está en SU columna. La glosa montada encima tiene la letra grande del registro; el documento, más chica.
+      const enCol = resto.filter((w) => w.x0 >= k.doc - 10 && w.x0 < k.fecDoc - 3 && !RE_FECHA.test(w.t) && !RE_HORA_P.test(w.t));
+      const chicas = enCol.filter((w) => (w.y1 - w.y0) < alto - 1);
+      let docW = chicas.length ? chicas : enCol.filter((w) => RE_DOC.test(w.t.toUpperCase()));
+      if (!docW.length) docW = enCol.filter((w) => RE_DOC_FIN.test(w.t.toUpperCase())).slice(0, 1);
+      const documento = docW.map((w) => w.t).join("").toUpperCase();
+      const anexoW = resto.find((w) => w.x0 >= k.anexo - 14 && w.x0 < k.doc - 10 && /^\d{8,11}$/.test(w.t));
+      const usados = new Set<Palabra>([...fechas, ...importes, ...docW, ...(anexoW ? [anexoW] : [])]);
+      const glosa = resto.filter((w) => !usados.has(w) && !RE_HORA_P.test(w.t) && w.x0 < k.debe && Math.abs((w.y1 - w.y0) - alto) < 1.2).map((w) => w.t).join(" ").replace(/\s+/g, " ").trim();
+      const fecReg = fReg ? iso(fReg.t) : "";
+      const mov: MovCuenta = { cuenta, mes: Number(fila[0].t) || mesSeccion, sub: fila[1].t, comp: fila[2].t, sec: fila[3].t, fecReg, glosa, anexo: anexoW?.t ?? "", documento, fecDoc: (fDoc ? iso(fDoc.t) : "") || fecReg, debe, haber, pagina: out.paginas };
+      out.movimientos.push(mov);
+      const kk = `${cuenta}|${mesSeccion || mov.mes}`; const sm = suma.get(kk) ?? { debe: 0, haber: 0 }; sm.debe += debe; sm.haber += haber; suma.set(kk, sm);
+    }
+  }
+  if (!out.anio) out.anio = Number(out.movimientos.find((m) => m.fecReg)?.fecReg.slice(0, 4)) || 0;
+  const meses = out.movimientos.map((m) => m.mes).filter(Boolean);
+  if (!out.mesIni && meses.length) { out.mesIni = Math.min(...meses); out.mesFin = Math.max(...meses); }
+  if (sinMonto) out.avisos.push(`${sinMonto} línea(s) del PDF no traían importe y no se leyeron.`);
+  if (sinColumnas) out.avisos.push(`${sinColumnas} línea(s) estaban antes de los títulos de columna y no se leyeron.`);
+  for (const t of out.totales.filter((x) => !x.cuadra).slice(0, 12)) out.avisos.push(`Cuenta ${t.cuenta}, ${MESES_ES[t.mes - 1] ?? t.mes}: lo leído suma Debe ${t.debe.toFixed(2)} / Haber ${t.haber.toFixed(2)} y el PDF dice ${t.debePdf.toFixed(2)} / ${t.haberPdf.toFixed(2)}. Revisar ese mes.`);
+  return out;
+}
+
 /** El mismo reporte exportado a EXCEL (una fila por movimiento, con los mismos títulos de columna).
  *  ⚠️ Sin muestra real todavía: se guía por los títulos (Documento, Debe, Haber, Fec. Doc.…). */
 export function leerMovimientosMatriz(rows: unknown[][]): LecturaMovimientos {
@@ -243,6 +329,10 @@ export interface SireMes {
 export interface ResumenMes {
   periodo: string; mes: string; sire: SireMes["estado"]; nota: string; origen: "subido" | "guardado" | ""; guardado: string;
   nContable: number; baseContable: number; nSire: number; baseSire: number; diferencia: number;
+  /** «Total del Mes» que imprime el propio reporte contable (cuenta 70): Debe, Haber y neto (Haber − Debe). null si el reporte no lo trae. */
+  debePdf: number | null; haberPdf: number | null; netoPdf: number | null;
+  /** Total del mes del sistema contable (el del reporte; si no lo trae, lo leído) menos el valor de venta del SIRE. */
+  difTotal: number | null;
   ok: number; difMonto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFalta: number;
 }
 export interface ConciliacionIngresos {
@@ -279,8 +369,10 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
   const docs = new Map<string, Doc>();
   const otros: MovCuenta[] = [];
   for (const m of movs) {
-    const p = m.documento ? partirDocumento(m.documento) : null;
-    if (!p || !p.tipo || !/^[A-Z]{2}/.test(m.documento)) { otros.push(m); continue; }
+    let p = m.documento ? partirDocumento(m.documento) : null; // eslint-disable-line prefer-const
+    if (p && (!p.tipo || !/^[A-Z]{2}/.test(m.documento))) p = null;
+    // Para el cruce SOLO cuentan Documento, fecha del documento, Debe y Haber (pedido del dueño): la glosa no decide.
+    if (!p || !p.tipo) { otros.push(m); continue; }
     const k = claveDe(p.tipo, p.serie, p.numero);
     const d = docs.get(k);
     if (d) { d.base = r2(d.base + m.haber - m.debe); d.lineas++; }
@@ -324,32 +416,39 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
   const libresPorNumero = new Map<string, string[]>();
   for (const [k, sx] of enSire) { if (usados.has(k) || !sx.c.numero) continue; libresPorNumero.set(sx.c.numero, [...(libresPorNumero.get(sx.c.numero) ?? []), k]); }
   const alnum = (t: string) => t.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  const rescatar = (documento: string, base: number): string | undefined => {
-    const D = alnum(documento);
-    const cola = /\d+$/.exec(D)?.[0] ?? "";
-    for (let i = 0; i < cola.length; i++) {
-      const numero = cola.slice(i).replace(/^0+/, "");
-      if (!numero || (i > 0 && cola[i] === "0")) continue;
-      for (const k of libresPorNumero.get(numero) ?? []) {
-        if (usados.has(k)) continue;
-        const c = enSire.get(k)!.c, serie = alnum(c.serie);
-        if (!serie || !new RegExp(`${serie}0*${numero}$`).test(D)) continue;
-        const v = valorSire(c), sinT = !c.tipoDoc || c.tipoDoc === "0";
-        if (Math.abs(v - base) <= TOLERANCIA_INGRESO || (sinT && Math.abs(Math.abs(v) - Math.abs(base)) <= TOLERANCIA_INGRESO)) return k;
+  // Se mira el documento Y la glosa: en algunos reportes la glosa ya trae el comprobante ("FT F007-0013960 /VTA-1") y,
+  // si una glosa larga se monta sobre la columna Documento, el código queda mezclado con otras letras.
+  const rescatar = (documento: string, glosa: string, base: number): string | undefined => {
+    const T = `${documento} ${glosa}`.toUpperCase();
+    const vistos = new Set<string>();
+    for (const run of T.match(/\d+/g) ?? []) {
+      for (let i = 0; i < run.length; i++) {
+        const numero = run.slice(i).replace(/^0+/, "");
+        if (!numero || vistos.has(numero)) continue;
+        vistos.add(numero);
+        for (const k of libresPorNumero.get(numero) ?? []) {
+          if (usados.has(k)) continue;
+          const c = enSire.get(k)!.c, serie = alnum(c.serie);
+          // La serie seguida (con o sin guion o espacio) de ceros y el número, sin más dígitos después.
+          if (!serie || !new RegExp(`${serie}[\\s-]*0*${numero}(?!\\d)`).test(T)) continue;
+          const v = valorSire(c), sinT = !c.tipoDoc || c.tipoDoc === "0";
+          if (Math.abs(v - base) <= TOLERANCIA_INGRESO || (sinT && Math.abs(Math.abs(v) - Math.abs(base)) <= TOLERANCIA_INGRESO)) return k;
+        }
       }
     }
     return undefined;
   };
   if (libresPorNumero.size) {
-    for (const [k, d] of docs) { if (enSire.has(k) || sueltos.has(k)) continue; const alt = rescatar(d.documento, d.base); if (alt) { usados.add(alt); sueltos.set(k, alt); rescatados.add(k); } }
-    // También los movimientos cuyo documento no se reconoció como comprobante.
+    for (const [k, d] of docs) { if (enSire.has(k) || sueltos.has(k)) continue; const alt = rescatar(d.documento, d.glosa, d.base); if (alt) { usados.add(alt); sueltos.set(k, alt); rescatados.add(k); } }
+    // También los movimientos cuyo documento no se reconoció como comprobante (o que no traen documento).
     const crudos = new Map<string, MovCuenta[]>();
-    for (const m of otros) if (m.documento) crudos.set(m.documento, [...(crudos.get(m.documento) ?? []), m]);
-    for (const [doc, ms] of crudos) {
+    otros.forEach((m, i) => { const kk = m.documento || `#${i}`; crudos.set(kk, [...(crudos.get(kk) ?? []), m]); });
+    for (const [kk, ms] of crudos) {
+      const doc = ms[0].documento;
       const base = r2(ms.reduce((a, m) => a + m.haber - m.debe, 0));
-      const alt = rescatar(doc, base);
+      const alt = rescatar(doc, ms.map((m) => m.glosa).join(" "), base);
       if (!alt) continue;
-      const c = enSire.get(alt)!.c, k = `x|${doc}`;
+      const c = enSire.get(alt)!.c, k = `x|${kk}`;
       usados.add(alt); sueltos.set(k, alt); rescatados.add(k);
       docs.set(k, { tipo: c.tipoDoc, serie: c.serie, numero: c.numero, documento: doc, fecha: ms[0].fecDoc || ms[0].fecReg, mes: ms[0].mes, base, glosa: ms[0].glosa, lineas: ms.length });
       for (const m of ms) otros.splice(otros.indexOf(m), 1);
@@ -374,7 +473,7 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
       const perReg = `${anio}${String(d.mes).padStart(2, "0")}`;
       const notas: string[] = [];
       if (base.estado === "dif-monto") notas.push(Math.abs(Math.abs(d.base) - Math.abs(v)) <= TOLERANCIA_INGRESO ? "Mismo importe con signo contrario (revisar si es nota de crédito)." : `Contabilidad ${d.base.toFixed(2)} vs SIRE ${v.toFixed(2)}.`);
-      if (rescatados.has(k)) notas.push(`Emparejado por serie, número e importe: en contabilidad el documento figura como «${d.documento}».`);
+      if (rescatados.has(k)) notas.push(`Emparejado por serie, número e importe: en el reporte contable figura como «${d.documento || d.glosa}».`);
       else if (porNumero) notas.push(`En el SIRE figura con tipo de comprobante «${(s.c.tipoDoc || "0").padStart(2, "0")}»: se emparejó por serie y número.`);
       if (d.mes && perReg !== s.periodo) notas.push(`Registrado en ${MESES_ES[d.mes - 1] ?? d.mes} y en el SIRE de ${MESES_ES[Number(s.periodo.slice(4)) - 1] ?? s.periodo}.`);
       if (d.lineas > 1) notas.push(`${d.lineas} líneas en la cuenta 70 (sumadas).`);
@@ -418,7 +517,7 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
   const porMes: ResumenMes[] = Array.from(periodos).sort().map((periodo) => {
     const s = estadoMes.get(periodo);
     const m = Number(periodo.slice(4));
-    const r: ResumenMes = { periodo, mes: `${MESES_ES[m - 1] ?? periodo} ${periodo.slice(0, 4)}`, sire: s?.estado ?? "falta", nota: s?.nota ?? "", origen: s?.origen ?? "", guardado: s?.guardado ?? "", nContable: 0, baseContable: 0, nSire: 0, baseSire: 0, diferencia: 0, ok: 0, difMonto: 0, soloContable: 0, sinSire: 0, faltaRegistrar: 0, baseFalta: 0 };
+    const r: ResumenMes = { periodo, mes: `${MESES_ES[m - 1] ?? periodo} ${periodo.slice(0, 4)}`, sire: s?.estado ?? "falta", nota: s?.nota ?? "", origen: s?.origen ?? "", guardado: s?.guardado ?? "", debePdf: null, haberPdf: null, netoPdf: null, difTotal: null, nContable: 0, baseContable: 0, nSire: 0, baseSire: 0, diferencia: 0, ok: 0, difMonto: 0, soloContable: 0, sinSire: 0, faltaRegistrar: 0, baseFalta: 0 };
     if (s?.estado === "ok") for (const c of s.comprobantes) { r.nSire++; r.baseSire += valorSire(c); }
     return r;
   });
@@ -432,7 +531,17 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
     if (f.estado === "ok") r.ok++; else if (f.estado === "dif-monto") r.difMonto++; else if (f.estado === "solo-contable") r.soloContable++; else if (f.estado === "sin-sire") r.sinSire++;
     else { r.faltaRegistrar++; r.baseFalta += f.baseSire ?? 0; }
   }
-  for (const r of porMes) { r.baseContable = r2(r.baseContable); r.baseSire = r2(r.baseSire); r.baseFalta = r2(r.baseFalta); r.diferencia = r2(r.baseContable - r.baseSire); }
+  // «Total del Mes» del reporte (suma de las cuentas 70…): es el total del sistema contable contra el que se compara el SIRE.
+  for (const t of lect.totales) {
+    if (!t.cuenta.startsWith("70") || !t.mes) continue;
+    const r = idx.get(`${anio}${String(t.mes).padStart(2, "0")}`);
+    if (!r) continue;
+    r.debePdf = r2((r.debePdf ?? 0) + t.debePdf); r.haberPdf = r2((r.haberPdf ?? 0) + t.haberPdf); r.netoPdf = r2(r.haberPdf - r.debePdf);
+  }
+  for (const r of porMes) {
+    r.baseContable = r2(r.baseContable); r.baseSire = r2(r.baseSire); r.baseFalta = r2(r.baseFalta); r.diferencia = r2(r.baseContable - r.baseSire);
+    r.difTotal = r.sire === "ok" || r.sire === "sin-movimiento" ? r2((r.netoPdf ?? r.baseContable) - r.baseSire) : null;
+  }
 
   const cuenta = (e: EstadoIngreso) => filas.filter((f) => f.estado === e);
   const falta = cuenta("falta-registrar");
