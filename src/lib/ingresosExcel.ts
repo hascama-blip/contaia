@@ -8,6 +8,10 @@ import type { ResultadoEmpresa } from "./ingresosAnalisis";
 const AZUL = "FF102B4D";
 const dmy = (f: string) => (/^\d{4}-\d{2}-\d{2}/.test(f) ? `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}` : f);
 const per = (p: string) => (/^\d{6}$/.test(p) ? `${MESES_ES[Number(p.slice(4)) - 1] ?? p} ${p.slice(0, 4)}` : "");
+/** Fecha y hora de Lima en que se guardó el Detalle SIRE ("" si no hay). */
+export const fechaHora = (iso: string) => { if (!iso) return ""; try { return new Date(iso).toLocaleString("es-PE", { timeZone: "America/Lima", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }); } catch { return iso; } };
+/** El Detalle SIRE guardado más antiguo de los meses usados (el análisis NO consulta SUNAT: usa lo guardado). */
+export const sireMasAntiguo = (c: ConciliacionIngresos) => c.porMes.filter((m) => m.origen === "guardado" && m.guardado).map((m) => m.guardado).sort()[0] ?? "";
 const SITUACION: Record<string, string> = { ok: "SIRE disponible", "sin-movimiento": "SIRE sin movimiento", falta: "FALTA EL SIRE", incompleto: "SIRE INCOMPLETO", ilegible: "SIRE ILEGIBLE" };
 
 // El informe puede tener más de 100 mil filas (un PDF de mil hojas): se escribe POR FLUJO, fila a fila, para
@@ -48,7 +52,7 @@ export async function excelIngresos(e: ResultadoEmpresa): Promise<Buffer> {
   const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: salida, useStyles: true, useSharedStrings: false });
 
   const ws = wb.addWorksheet("Resumen") as unknown as WS;
-  ws.columns = [{ width: 34 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 14 }, { width: 12 }, { width: 14 }, { width: 14 }, { width: 14 }, { width: 16 }, { width: 16 }, { width: 46 }];
+  ws.columns = [{ width: 34 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 14 }, { width: 12 }, { width: 14 }, { width: 14 }, { width: 14 }, { width: 16 }, { width: 16 }, { width: 46 }, { width: 26 }];
   const linea = (v: (string | number)[], estilo?: Partial<ExcelJS.Font>, numeros: number[] = []) => { const row = ws.addRow(v); if (estilo) row.font = estilo; for (const k of numeros) row.getCell(k).numFmt = NUM; row.commit(); };
   const ROJO = { bold: true, color: { argb: "FFB91C1C" } };
   linea([`Ingresos contables (cuenta 70) vs Detalle SIRE — ${e.empresa}`], { bold: true, size: 14 });
@@ -63,17 +67,18 @@ export async function excelIngresos(e: ResultadoEmpresa): Promise<Buffer> {
   linea(["IGV de lo que falta registrar", r.igvFaltaRegistrar], undefined, [2]); linea(["Total de lo que falta registrar", r.totalFaltaRegistrar], undefined, [2]);
   if (r.otros) { linea(["Otros movimientos de la cuenta (no son comprobantes)", r.otros]); linea(["Importe de esos movimientos (Haber − Debe)", r.baseOtros], undefined, [2]); }
   linea([]);
-  titulos(ws, ["Mes", "Comprob. contabilidad", "Valor venta contabilidad", "Comprob. SIRE", "Valor venta SIRE", "Diferencia", "Conciliados", "Dif. de monto", "Solo contabilidad", "Sin SIRE", "FALTAN REGISTRAR", "Valor venta por registrar", "Situación del SIRE"]);
+  titulos(ws, ["Mes", "Comprob. contabilidad", "Valor venta contabilidad", "Comprob. SIRE", "Valor venta SIRE", "Diferencia", "Conciliados", "Dif. de monto", "Solo contabilidad", "Sin SIRE", "FALTAN REGISTRAR", "Valor venta por registrar", "Situación del SIRE", "SIRE guardado el (hora de Lima)"]);
   for (const m of c.porMes) {
     const hay = m.sire === "ok" || m.sire === "sin-movimiento";
-    const row = ws.addRow([m.mes, m.nContable, m.baseContable, hay ? m.nSire : "", hay ? m.baseSire : "", hay ? m.diferencia : "", m.ok, m.difMonto, m.soloContable, m.sinSire, m.faltaRegistrar, m.baseFalta, `${SITUACION[m.sire] ?? m.sire}${m.nota ? ` · ${m.nota}` : ""}`]);
+    const row = ws.addRow([m.mes, m.nContable, m.baseContable, hay ? m.nSire : "", hay ? m.baseSire : "", hay ? m.diferencia : "", m.ok, m.difMonto, m.soloContable, m.sinSire, m.faltaRegistrar, m.baseFalta, `${SITUACION[m.sire] ?? m.sire}${m.nota ? ` · ${m.nota}` : ""}`, m.origen === "subido" ? "Subido en este envío" : fechaHora(m.guardado)]);
     for (const k of [3, 5, 6, 12]) row.getCell(k).numFmt = NUM;
     if (!hay) row.getCell(13).font = ROJO;
     if (m.faltaRegistrar) row.getCell(11).font = ROJO;
     row.commit();
   }
   if (c.avisos.length) { linea([]); linea(["Avisos"], { bold: true }); for (const a of c.avisos) linea([a]); }
-  linea([]); linea([`Archivos: ${e.archivos.join(" · ")}`.slice(0, 2000)]);
+  linea([]); linea(["Este análisis no consulta SUNAT: usa el Detalle SIRE guardado en la fecha que indica cada mes. Para actualizar un mes: Detalle SIRE → marcar «Refrescar» → Extraer, y volver a analizar."], { italic: true, color: { argb: "FF64748B" } });
+  linea([`Archivos: ${e.archivos.join(" · ")}`.slice(0, 2000)]);
   linea(["El valor de venta es sin IGV. Notas de crédito en negativo. Se da por igual una diferencia de hasta S/ 0.10 por comprobante."], { italic: true, color: { argb: "FF64748B" } });
   ws.commit();
 
@@ -104,14 +109,14 @@ function cabecera(ws: ExcelJS.Worksheet, tits: [string, number][], fila = 1) {
 }
 
 /** Resumen de varias empresas (va como 00-RESUMEN.xlsx en el ZIP). */
-export async function excelResumenIngresos(empresas: ResultadoEmpresa[], avisos: string[]): Promise<Buffer> {
+export async function excelResumenIngresos(empresas: ResultadoEmpresa[], avisos: string[], nombres?: Record<string, string>): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Resumen");
-  cabecera(ws, [["Empresa", 42], ["RUC", 14], ["Periodo del reporte", 26], ["Comprob. contabilidad", 14], ["Valor venta contabilidad", 17], ["Comprob. SIRE", 13], ["Valor venta SIRE", 17], ["Conciliados", 12], ["Dif. de monto", 12], ["Solo contabilidad", 13], ["Sin SIRE", 10], ["FALTAN REGISTRAR", 13], ["Valor venta por registrar", 17], ["Meses sin SIRE", 30], ["Lectura", 14]]);
+  cabecera(ws, [["Empresa", 42], ["RUC", 14], ["Periodo del reporte", 26], ["Comprob. contabilidad", 14], ["Valor venta contabilidad", 17], ["Comprob. SIRE", 13], ["Valor venta SIRE", 17], ["Conciliados", 12], ["Dif. de monto", 12], ["Solo contabilidad", 13], ["Sin SIRE", 10], ["FALTAN REGISTRAR", 13], ["Valor venta por registrar", 17], ["Meses sin SIRE", 30], ["Lectura", 14], ["SIRE más antiguo guardado el", 22], ["Excel de la empresa", 46]]);
   for (const e of empresas) {
     const r = e.conc.resumen;
     const sin = e.conc.porMes.filter((m) => m.sire !== "ok" && m.sire !== "sin-movimiento").map((m) => m.mes.split(" ")[0]);
-    const row = ws.addRow([e.empresa, e.ruc, e.conc.titulo || String(e.conc.anio), r.comprobantesContable, r.baseContable, r.comprobantesSire, r.baseSire, r.ok, r.difMonto, r.soloContable, r.sinSire, r.faltaRegistrar, r.baseFaltaRegistrar, sin.join(", "), r.lecturaCuadra ? "Comprobada" : "REVISAR"]);
+    const row = ws.addRow([e.empresa, e.ruc, e.conc.titulo || String(e.conc.anio), r.comprobantesContable, r.baseContable, r.comprobantesSire, r.baseSire, r.ok, r.difMonto, r.soloContable, r.sinSire, r.faltaRegistrar, r.baseFaltaRegistrar, sin.join(", "), r.lecturaCuadra ? "Comprobada" : "REVISAR", fechaHora(sireMasAntiguo(e.conc)), nombres?.[e.clave] ?? ""]);
     for (const k of [5, 7, 13]) row.getCell(k).numFmt = "#,##0.00";
     if (r.faltaRegistrar) row.getCell(12).font = { bold: true, color: { argb: "FFB91C1C" } };
   }

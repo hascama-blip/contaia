@@ -2,7 +2,7 @@ import { bloqueoModulo } from "@/lib/acceso";
 import { NextRequest, NextResponse } from "next/server";
 import { requireUser, studioId } from "@/lib/auth";
 import { listClientes } from "@/lib/db";
-import { parseLibroDiarioHojas, claveEmpresa, type MovDiario } from "@/lib/analisisCompras";
+import { parseLibroDiarioHojas, claveEmpresa, buscarEmpresa, type MovDiario } from "@/lib/analisisCompras";
 import { leerSire, conciliar, parseRegistroVentasHojas, parseRegistroComprasHojas, diarioAComprobantes, sireDesdeDetalle, periodoMasFrecuente, parseSubdiario, aplicarSubdiario, separarMesesAnteriores, type SireLeido, type ConciliacionEmpresa, type DocSubdiario } from "@/lib/conciliacionSire";
 import type { CompNorm, TipoLibro } from "@/lib/cruceSire";
 import { analisisCierre, cierreAplica, type CierrePeriodo } from "@/lib/cronogramaSunat";
@@ -130,7 +130,7 @@ export async function POST(req: NextRequest) {
         if (!periodoUsado) periodoUsado = periodo;
         if (!ss) {
           // SIRE desde el módulo Detalle SIRE (sin subir archivos).
-          const cli = (e.ruc && clientes.find((c) => c.ruc === e.ruc)) || clientes.find((c) => claveEmpresa(c.razonSocial) === k);
+          const cli = (e.ruc && clientes.find((c) => c.ruc === e.ruc)) || clientes.find((c) => claveEmpresa(c.razonSocial) === k) || clientes[buscarEmpresa(e.empresa, clientes.map((c) => c.razonSocial)).i];
           if (!e.ruc && cli) e.ruc = cli.ruc;
           const cache = cli?.sireDetalle?.[`${libro}-${periodo}`];
           if (!cli) { faltantes.push({ empresa: e.empresa, ruc: e.ruc, libro, periodo, motivo: "sin-cliente", comprobantes: contable.length, total: totalContable }); sinSire.push(e.empresa); continue; }

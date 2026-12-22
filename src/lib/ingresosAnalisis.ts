@@ -2,7 +2,7 @@
 // módulo Detalle SIRE) y corre la conciliación. No consulta SUNAT.
 import type { Cliente } from "./types";
 import type { CompNorm } from "./cruceSire";
-import { claveEmpresa } from "./analisisCompras";
+import { buscarEmpresa, claveEmpresa } from "./analisisCompras";
 import { sireDesdeDetalle } from "./conciliacionSire";
 import { estadoDetalle } from "./sireDetalleEstado";
 import { conciliarIngresos, unirLecturas, type ConciliacionIngresos, type SireMes } from "./ingresosPdf";
@@ -27,7 +27,9 @@ export function analizarIngresos(ent: EntradasIngresos, clientes: ClienteSire[])
   const empresas: ResultadoEmpresa[] = [];
   for (const [k, partes] of grupos) {
     const lect = unirLecturas(partes);
-    let cli = clientes.find((c) => claveEmpresa(c.razonSocial) === k);
+    const hallado = buscarEmpresa(lect.empresa, clientes.map((c) => c.razonSocial));
+    let cli = hallado.i >= 0 ? clientes[hallado.i] : undefined;
+    if (cli && hallado.aproximado) avisos.push(`«${lect.empresa}» se tomó como la empresa «${cli.razonSocial}» (RUC ${cli.ruc}) de Clientes por el parecido del nombre. Verifica que sea la misma.`);
     // SIRE subido de esta empresa: por razón social o por el RUC del cliente; con una sola empresa y un solo RUC, se asume.
     let subidos = ent.sires.filter((s) => (s.razonSocial && claveEmpresa(s.razonSocial) === k) || (cli && s.ruc && s.ruc === cli.ruc));
     if (!subidos.length && grupos.size === 1) {
@@ -54,20 +56,21 @@ export function analizarIngresos(ent: EntradasIngresos, clientes: ClienteSire[])
     let sireSubido = 0, sireGuardado = 0;
     const sire: SireMes[] = Array.from(periodos).sort().map((periodo) => {
       const sub = porPeriodo.get(periodo);
-      if (sub) { sireSubido++; return { periodo, estado: "ok", nota: "SIRE subido en este envío", comprobantes: sub }; }
+      if (sub) { sireSubido++; return { periodo, estado: "ok", nota: "SIRE subido en este envío", origen: "subido", comprobantes: sub }; }
       if (!cli) return { periodo, estado: "falta", nota: "La empresa no está en Clientes y no se subió su SIRE", comprobantes: [] };
       const cache = cli.sireDetalle?.[`ventas-${periodo}`];
       if (!cache || !Array.isArray(cache.filas)) return { periodo, estado: "falta", nota: "Falta extraer el Detalle SIRE de ventas", comprobantes: [] };
       const est = estadoDetalle(periodo, cache.at);
-      if (est.parcial && !est.enCurso) return { periodo, estado: "incompleto", nota: `Detalle SIRE guardado el ${est.guardado}, antes del cierre del mes: volver a extraerlo`, comprobantes: [] };
+      const base = { periodo, origen: "guardado" as const, guardado: cache.at ?? "" };
+      if (est.parcial && !est.enCurso) return { ...base, estado: "incompleto", nota: `Detalle SIRE guardado el ${est.guardado}, antes del cierre del mes: volver a extraerlo`, comprobantes: [] };
       const r = sireDesdeDetalle(cache, `detalle:${cli.id}:${periodo}`, `Detalle SIRE ventas ${periodo}`, "ventas");
-      if (typeof r === "string") return { periodo, estado: "ilegible", nota: "No se pudo leer el Detalle SIRE guardado: volver a extraerlo", comprobantes: [] };
+      if (typeof r === "string") return { ...base, estado: "ilegible", nota: "No se pudo leer el Detalle SIRE guardado: volver a extraerlo", comprobantes: [] };
       sireGuardado++;
-      if (!r.comprobantes.length) return { periodo, estado: "sin-movimiento", nota: "SIRE sin movimiento", comprobantes: [] };
-      return { periodo, estado: "ok", nota: `Detalle SIRE guardado el ${est.guardado || (cache.at ?? "").slice(0, 10)}${est.enCurso ? " (mes en curso)" : ""}`, comprobantes: r.comprobantes };
+      if (!r.comprobantes.length) return { ...base, estado: "sin-movimiento", nota: "SIRE sin movimiento", comprobantes: [] };
+      return { ...base, estado: "ok", nota: `Detalle SIRE guardado el ${est.guardado || (cache.at ?? "").slice(0, 10)}${est.enCurso ? " (mes en curso)" : ""}`, comprobantes: r.comprobantes };
     });
     const conc = conciliarIngresos(lect, sire);
-    if (!cli) conc.avisos.unshift(`«${lect.empresa}» no está en Clientes${subidos.length ? "" : " y no se subió su SIRE"}: ${subidos.length ? "se usó solo el SIRE subido." : "no hay con qué cruzarla."}`);
+    if (!cli) conc.avisos.unshift(`No se encontró en Clientes una empresa llamada «${lect.empresa}»${subidos.length ? ": se usó solo el SIRE subido." : " y no se subió su SIRE: no hay con qué cruzarla. Revisa que esté registrada con esa razón social, o sube junto al reporte los Excel de su Detalle SIRE."}`);
     empresas.push({ clave: k, empresa: cli?.razonSocial || lect.empresa, ruc, clienteId: cli?.id, archivos: partes.map((x) => x.archivo), sireSubido, sireGuardado, conc });
   }
   const sueltos = ent.sires.filter((s) => !usados.has(s));
