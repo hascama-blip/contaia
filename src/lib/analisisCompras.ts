@@ -200,7 +200,26 @@ export async function parseLibroDiarioHojas(buf: Buffer): Promise<{ hoja: string
 }
 
 /** Nombre de empresa normalizado (para juntar varios meses de una misma empresa). */
-export const claveEmpresa = (s: string) => norm(s).replace(/(sac|saa|srl|eirl|sa)$/, "");
+// La forma societaria puede venir en siglas ("S.A.C.") o completa, como la registra SUNAT ("SOCIEDAD ANONIMA
+// CERRADA"): las dos dan la misma clave. Caso real: el reporte contable dice «RTP SAN CRISTOBAL S.A.C.» y en Clientes
+// figura «RTP SAN CRISTOBAL SOCIEDAD ANONIMA CERRADA»; no se reconocían como la misma empresa.
+const FORMA_SOCIETARIA = /(sociedadanonimacerrada|sociedadanonimaabierta|sociedadanonima|sociedadcomercialderesponsabilidadlimitada|sociedadderesponsabilidadlimitada|empresaindividualderesponsabilidadlimitada|sociedadcivilderesponsabilidadlimitada|sociedadcivil|scrl|srltda|sac|saa|srl|eirl|sa)$/;
+export const claveEmpresa = (s: string) => norm(s).replace(FORMA_SOCIETARIA, "");
+
+/** Busca, entre varias razones sociales, la de una empresa nombrada en un reporte. Además de la clave exacta acepta
+ *  el nombre comercial que SUNAT agrega tras un guion ("X SOCIEDAD ANONIMA CERRADA - X S.A.C.") y, si es la ÚNICA
+ *  candidata, un nombre que empieza igual (uno de los dos viene recortado). Devuelve el índice o −1. */
+export function buscarEmpresa(nombre: string, razones: string[]): { i: number; aproximado: boolean } {
+  const k = claveEmpresa(nombre);
+  if (!k) return { i: -1, aproximado: false };
+  const claves = razones.map((r) => [claveEmpresa(r), ...String(r ?? "").split(/\s+-\s+/).map(claveEmpresa)]);
+  let i = claves.findIndex((c) => c.includes(k));
+  if (i >= 0) return { i, aproximado: false };
+  if (k.length < 8) return { i: -1, aproximado: false };
+  const cand = claves.map((c, j) => (c.some((x) => x.length >= 8 && (x.startsWith(k) || k.startsWith(x))) ? j : -1)).filter((j) => j >= 0);
+  i = cand.length === 1 ? cand[0] : -1;
+  return { i, aproximado: i >= 0 };
+}
 
 function parseHoja(ws: ExcelJS.Worksheet): { empresa: string; movimientos: MovDiario[]; asientos: number } {
 

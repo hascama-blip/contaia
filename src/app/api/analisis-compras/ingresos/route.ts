@@ -5,7 +5,7 @@ import { requireUser, studioId } from "@/lib/auth";
 import { listClientes } from "@/lib/db";
 import { leerEntradasIngresos, type ArchivoEntrada } from "@/lib/ingresosEntrada";
 import { analizarIngresos } from "@/lib/ingresosAnalisis";
-import { excelIngresos, excelResumenIngresos } from "@/lib/ingresosExcel";
+import { excelIngresos, excelResumenIngresos, sireMasAntiguo } from "@/lib/ingresosExcel";
 import type { FilaIngreso } from "@/lib/ingresosPdf";
 
 export const runtime = "nodejs";
@@ -44,15 +44,18 @@ export async function POST(req: NextRequest) {
     const clientes = await listClientes(studioId(user));
     const { empresas, avisos } = analizarIngresos(ent, clientes);
 
-    // Descarga: un Excel por empresa; si son varias, un ZIP con todos + el resumen.
+    // Descarga: UN EXCEL POR EMPRESA; si son varias, van juntos en un ZIP con el resumen (la pantalla también
+    // deja bajar el de cada empresa por separado: los saca de ese mismo ZIP).
+    const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const nombres: Record<string, string> = {};
+    const vistos = new Set<string>();
+    for (const e of empresas) { let n = `ingresos-vs-sire-${slug(e.empresa)}${e.conc.anio ? `-${e.conc.anio}` : ""}`; while (vistos.has(n)) n += "-2"; vistos.add(n); nombres[e.clave] = `${n}.xlsx`; }
     let descarga: { nombre: string; tipo: string; b64: string };
     if (empresas.length === 1) {
-      const e = empresas[0];
-      descarga = { nombre: `ingresos-vs-sire-${slug(e.empresa)}-${e.conc.anio || ""}.xlsx`, tipo: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", b64: (await excelIngresos(e)).toString("base64") };
+      descarga = { nombre: nombres[empresas[0].clave], tipo: XLSX, b64: (await excelIngresos(empresas[0])).toString("base64") };
     } else {
-      const z: Record<string, Uint8Array> = { "00-RESUMEN.xlsx": new Uint8Array(await excelResumenIngresos(empresas, avisos)) };
-      const vistos = new Set<string>();
-      for (const e of empresas) { let n = `ingresos-vs-sire-${slug(e.empresa)}`; while (vistos.has(n)) n += "-2"; vistos.add(n); z[`${n}.xlsx`] = new Uint8Array(await excelIngresos(e)); }
+      const z: Record<string, Uint8Array> = { "00-RESUMEN.xlsx": new Uint8Array(await excelResumenIngresos(empresas, avisos, nombres)) };
+      for (const e of empresas) z[nombres[e.clave]] = new Uint8Array(await excelIngresos(e));
       descarga = { nombre: `ingresos-vs-sire-${empresas.length}-empresas.zip`, tipo: "application/zip", b64: Buffer.from(zipSync(z, { level: 6 })).toString("base64") };
     }
 
@@ -62,7 +65,7 @@ export async function POST(req: NextRequest) {
       avisos: avisos.slice(0, 60),
       descarga,
       empresas: empresas.map((e) => ({
-        clave: e.clave, empresa: e.empresa, ruc: e.ruc, clienteId: e.clienteId ?? null, archivos: e.archivos.slice(0, 20), sireSubido: e.sireSubido, sireGuardado: e.sireGuardado,
+        clave: e.clave, empresa: e.empresa, ruc: e.ruc, clienteId: e.clienteId ?? null, excel: nombres[e.clave], sireMasAntiguo: sireMasAntiguo(e.conc), archivos: e.archivos.slice(0, 20), sireSubido: e.sireSubido, sireGuardado: e.sireGuardado,
         titulo: e.conc.titulo, anio: e.conc.anio, cuentas: e.conc.cuentas, resumen: e.conc.resumen, porMes: e.conc.porMes, avisos: e.conc.avisos.slice(0, 40),
         diferencias: recorte(e.conc.filas, "dif-monto"), soloContable: recorte(e.conc.filas, "solo-contable"), faltan: recorte(e.conc.filas, "falta-registrar"),
         otros: e.conc.otros.length,

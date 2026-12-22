@@ -216,9 +216,13 @@ export interface FilaIngreso {
   periodoSire: string; fechaSire: string; rucCliente: string; cliente: string; baseSire: number | null; igvSire: number | null; totalSire: number | null;
   diferencia: number | null; obs: string;
 }
-export interface SireMes { periodo: string; estado: "ok" | "sin-movimiento" | "falta" | "incompleto" | "ilegible"; nota?: string; comprobantes: CompNorm[] }
+export interface SireMes {
+  periodo: string; estado: "ok" | "sin-movimiento" | "falta" | "incompleto" | "ilegible"; nota?: string; comprobantes: CompNorm[];
+  /** De dónde salió el SIRE de ese mes y cuándo se guardó (fecha ISO de la extracción en Detalle SIRE). */
+  origen?: "subido" | "guardado"; guardado?: string;
+}
 export interface ResumenMes {
-  periodo: string; mes: string; sire: SireMes["estado"]; nota: string;
+  periodo: string; mes: string; sire: SireMes["estado"]; nota: string; origen: "subido" | "guardado" | ""; guardado: string;
   nContable: number; baseContable: number; nSire: number; baseSire: number; diferencia: number;
   ok: number; difMonto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFalta: number;
 }
@@ -237,7 +241,7 @@ export interface ConciliacionIngresos {
 }
 
 const NOMBRE_TIPO: Record<string, string> = { "1": "Factura", "3": "Boleta", "7": "Nota de crédito", "8": "Nota de débito", "12": "Ticket" };
-export const nombreTipo = (t: string) => NOMBRE_TIPO[t] ?? (t ? `Tipo ${t}` : "");
+export const nombreTipo = (t: string) => NOMBRE_TIPO[t] ?? (t && t !== "0" ? `Tipo ${t}` : "Tipo 00 (sin tipo en el SIRE)");
 const claveDe = (tipo: string, serie: string, numero: string) => `${tipo}|${serie}|${numero}`;
 /** Valor de venta del SIRE (sin IGV); las notas de crédito siempre en negativo. */
 const valorSire = (c: CompNorm) => { const v = r2(c.total - c.igv); return c.tipoDoc === "7" && v > 0 ? -v : v; };
@@ -278,26 +282,41 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
     }
   }
   if (repetidos) avisos.push(`${repetidos} comprobante(s) aparecen en el SIRE de más de un mes: se tomó el primero.`);
+  // SUNAT a veces trae un comprobante con Tipo CP «00» (caso real: boletas B001 de San Cristóbal VIP). Sin tipo no
+  // calza la llave tipo + serie + número y el mismo comprobante salía dos veces: «solo en contabilidad» y «falta
+  // registrar». Esos se emparejan por SERIE + NÚMERO (solo los del SIRE sin tipo: una boleta y una nota de crédito
+  // pueden compartir serie y número, así que con tipo conocido nunca se cruzan entre sí).
+  const sinTipo = new Map<string, string[]>();
+  for (const [k, s] of enSire) { if (s.c.tipoDoc && s.c.tipoDoc !== "0") continue; const sn = `${s.c.serie}|${s.c.numero}`; sinTipo.set(sn, [...(sinTipo.get(sn) ?? []), k]); }
+  const porSerieNumero = (serie: string, numero: string, usados: Set<string>) => (sinTipo.get(`${serie}|${numero}`) ?? []).find((k) => !usados.has(k));
 
   const filas: FilaIngreso[] = [];
   const usados = new Set<string>();
   const perDe = (fecha: string, mes: number) => (/^\d{4}-\d{2}/.test(fecha) ? fecha.slice(0, 4) + fecha.slice(5, 7) : `${anio}${String(mes).padStart(2, "0")}`);
+  // 1.º los que calzan con su tipo; después, lo que quedó suelto contra los del SIRE sin tipo.
+  const sueltos = new Map<string, string>();
+  for (const [k] of docs) if (enSire.has(k)) usados.add(k);
+  for (const [k, d] of docs) { if (enSire.has(k)) continue; const alt = porSerieNumero(d.serie, d.numero, usados); if (alt) { usados.add(alt); sueltos.set(k, alt); } }
   for (const [k, d] of docs) {
-    const s = enSire.get(k);
+    const kSire = enSire.has(k) ? k : sueltos.get(k);
+    const s = kSire ? enSire.get(kSire) : undefined;
+    const porNumero = Boolean(s) && kSire !== k;
     const base: FilaIngreso = {
       estado: "ok", tipo: d.tipo, serie: d.serie, numero: d.numero, documento: d.documento, fechaContable: d.fecha, mesRegistro: d.mes, baseContable: d.base, glosa: d.glosa, lineas: d.lineas,
       periodoSire: "", fechaSire: "", rucCliente: "", cliente: "", baseSire: null, igvSire: null, totalSire: null, diferencia: null, obs: "",
     };
     if (s) {
-      usados.add(k);
-      const v = valorSire(s.c);
+      // Sin tipo en el SIRE no se sabe si es nota de crédito: toma el signo de contabilidad cuando el importe es el mismo.
+      let v = valorSire(s.c), fl = 1;
+      if (porNumero && Math.sign(v) !== Math.sign(d.base) && Math.abs(Math.abs(v) - Math.abs(d.base)) <= TOLERANCIA_INGRESO) { v = -v; fl = -1; }
       base.periodoSire = s.periodo; base.fechaSire = s.c.fecha; base.rucCliente = s.c.rucContraparte; base.cliente = s.c.razonSocial;
-      base.baseSire = v; base.igvSire = firmado(s.c, s.c.igv); base.totalSire = firmado(s.c, s.c.total);
+      base.baseSire = v; base.igvSire = fl * firmado(s.c, s.c.igv); base.totalSire = fl * firmado(s.c, s.c.total);
       base.diferencia = r2(d.base - v);
       base.estado = Math.abs(base.diferencia) <= TOLERANCIA_INGRESO ? "ok" : "dif-monto";
       const perReg = `${anio}${String(d.mes).padStart(2, "0")}`;
       const notas: string[] = [];
       if (base.estado === "dif-monto") notas.push(Math.abs(Math.abs(d.base) - Math.abs(v)) <= TOLERANCIA_INGRESO ? "Mismo importe con signo contrario (revisar si es nota de crédito)." : `Contabilidad ${d.base.toFixed(2)} vs SIRE ${v.toFixed(2)}.`);
+      if (porNumero) notas.push(`En el SIRE figura con tipo de comprobante «${(s.c.tipoDoc || "0").padStart(2, "0")}»: se emparejó por serie y número.`);
       if (d.mes && perReg !== s.periodo) notas.push(`Registrado en ${MESES_ES[d.mes - 1] ?? d.mes} y en el SIRE de ${MESES_ES[Number(s.periodo.slice(4)) - 1] ?? s.periodo}.`);
       if (d.lineas > 1) notas.push(`${d.lineas} líneas en la cuenta 70 (sumadas).`);
       base.obs = notas.join(" ");
@@ -330,7 +349,7 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[]): Co
   const porMes: ResumenMes[] = Array.from(periodos).sort().map((periodo) => {
     const s = estadoMes.get(periodo);
     const m = Number(periodo.slice(4));
-    const r: ResumenMes = { periodo, mes: `${MESES_ES[m - 1] ?? periodo} ${periodo.slice(0, 4)}`, sire: s?.estado ?? "falta", nota: s?.nota ?? "", nContable: 0, baseContable: 0, nSire: 0, baseSire: 0, diferencia: 0, ok: 0, difMonto: 0, soloContable: 0, sinSire: 0, faltaRegistrar: 0, baseFalta: 0 };
+    const r: ResumenMes = { periodo, mes: `${MESES_ES[m - 1] ?? periodo} ${periodo.slice(0, 4)}`, sire: s?.estado ?? "falta", nota: s?.nota ?? "", origen: s?.origen ?? "", guardado: s?.guardado ?? "", nContable: 0, baseContable: 0, nSire: 0, baseSire: 0, diferencia: 0, ok: 0, difMonto: 0, soloContable: 0, sinSire: 0, faltaRegistrar: 0, baseFalta: 0 };
     if (s?.estado === "ok") for (const c of s.comprobantes) { r.nSire++; r.baseSire += valorSire(c); }
     return r;
   });

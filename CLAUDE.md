@@ -180,6 +180,25 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
   0.3 s, Excel 2 s (305 MB). Probado: 13 + 16 comprobaciones. ⚠️ El SIRE de las pruebas fue armado a partir del PDF: falta la
   primera corrida con el Detalle SIRE real de la empresa y con el PDF grande de RTP.
   De paso: `leerSire` (SIRE subido a mano en la conciliación) ya no lee la hoja «No incluidos / Excluidos» del Excel de Radar.
+  **Primera corrida real (22-dic-2026: 7 PDF de RTP, 28.7 MB, 102,201 comprobantes) y lo que se corrigió con ella**:
+  BA 4,508 · MBS 14,363 · RTP 46,510 · RTV 14,116 · SCP 6,675 · VIP 15,633 · SLM 396 comprobantes, todos leídos.
+  · **Nombre de la empresa**: el reporte dice «RTP SAN CRISTOBAL S.A.C.» y en Clientes figuraba con el nombre de SUNAT,
+    «…SOCIEDAD ANONIMA CERRADA» → no la hallaba ("Falta en 11 meses", sin RUC). `claveEmpresa` (analisisCompras.ts) ahora
+    quita también las formas societarias escritas completas (`FORMA_SOCIETARIA`) y `buscarEmpresa(nombre, razones)` acepta
+    además el nombre comercial tras un guion y, si es la ÚNICA candidata, un nombre recortado (lo avisa). También lo usa la
+    conciliación SIRE vs contabilidad cuando no hay RUC. Sin coincidencia: etiqueta «No se halló en Clientes».
+  · **Tipo CP «00» en el SIRE** (San Cristóbal VIP: boletas B001-23711 y B001-23716 salían a la vez como «solo en
+    contabilidad» y «falta registrar»): SUNAT trae algunos comprobantes sin tipo. Lo que queda suelto en contabilidad se
+    empareja por SERIE + NÚMERO contra los del SIRE con tipo «0»/vacío (nunca contra uno con tipo conocido: una boleta y una
+    NC pueden compartir serie y número); toma el signo de contabilidad si el importe es el mismo; observación «En el SIRE
+    figura con tipo de comprobante «00»». Igual en `conciliar` de ventas (conciliacionSire.ts).
+  · **Excel por empresa**: además del ZIP, botón «⬇ Excel» en cada fila y «Excel de esta empresa» en el detalle (se saca en
+    el navegador del mismo ZIP con `unzipSync`; la respuesta trae `excel` = nombre del archivo de cada empresa).
+  · **Fecha de cada SIRE** (el dueño sospechaba que unos meses eran de hoy y otros venían del guardado): `SireMes.origen` /
+    `guardado` → columna «SIRE guardado el» por mes (fecha y hora de Lima + "hoy / ayer / hace N días", ámbar si no es de
+    hoy), «SIRE más antiguo» por empresa, y lo mismo en el Excel. El análisis NO consulta SUNAT: para actualizar un mes hay
+    que extraerlo en Detalle SIRE con «Refrescar» (en «Rango de meses» lo ya guardado no se vuelve a pedir; ahora lo dice
+    con su fecha). Probado: 7 + 7 comprobaciones nuevas, 13 + 16 anteriores sin cambios.
 - **Empresas de SIMULACIÓN** (`src/lib/demo.ts`, `demoRutas.ts`, panel `DemoSupremo.tsx` en Supremo,
   `/api/demo`): 4 empresas ficticias (RUC 20 sana, RUC 20 con riesgos, RUC 10 con negocio, RUC 10
   sin negocio) con datos en todos los módulos (SUNAT, SIRE resumen/detalle/estado, buzón, DJ mensual

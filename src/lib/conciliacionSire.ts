@@ -381,6 +381,17 @@ export function conciliar(libro: TipoLibro, empresa: string, clave: string, cont
   const mismo = (s: CompNorm, c: CompNorm) =>
     Math.abs(s.total - c.total) <= 1 &&
     (libro === "compras" ? s.rucContraparte === c.rucContraparte : s.tipoDoc === c.tipoDoc && s.fecha === c.fecha && (!s.rucContraparte || !c.rucContraparte || s.rucContraparte === c.rucContraparte));
+  // SUNAT a veces trae el comprobante con Tipo CP «00»: sin tipo no calza la llave de ventas (tipo + serie + número)
+  // y salía dos veces (solo SIRE y solo contable). Se empareja por serie + número con los del SIRE sin tipo.
+  const sinTipo = new Map<string, string>(); // clave SIRE → tipo que traía
+  if (libro === "ventas") for (const c of cont) {
+    if (clavesSire.has(c.clave)) continue;
+    const j = sueltosSire.findIndex((s) => (!s.tipoDoc || s.tipoDoc === "0") && s.serie === c.serie && s.numero === c.numero);
+    if (j < 0) continue;
+    const s = sueltosSire.splice(j, 1)[0];
+    sinTipo.set(s.clave, (s.tipoDoc || "0").padStart(2, "0"));
+    clavesSire.add(s.clave); c.clave = s.clave;
+  }
   for (const c of cont) {
     if (clavesSire.has(c.clave)) continue;
     const j = sueltosSire.findIndex((s) => mismo(s, c));
@@ -393,6 +404,8 @@ export function conciliar(libro: TipoLibro, empresa: string, clave: string, cont
   for (const f of cruce.filas) {
     const doc = realineados.get(f.clave);
     if (doc) { f.observaciones.push(`Serie/número distinto: en contabilidad figura como ${doc}.`); f.nota = "num-distinto"; }
+    const t = sinTipo.get(f.clave);
+    if (t) f.observaciones.push(`En el SIRE figura con tipo de comprobante «${t}»: se emparejó por serie y número.`);
   }
   return {
     empresa, clave, libro,

@@ -220,7 +220,7 @@ export default function DetalleSirePanel({ clienteId, tipo, periodoInicial }: { 
       if (data.pendiente) { nota(`SUNAT está generando el archivo… (${intento + 1}/8)`); await new Promise((r) => setTimeout(r, 8000)); continue; }
       const b = esVentas ? data.ventas : data.compras;
       if (data.desdeCache && data.parcial && !data.enCurso) return { ok: true, nota: `⚠ ${b?.comprobantes ?? 0} comprobante(s) · INCOMPLETO: guardado el ${new Date(data.cacheAt).toLocaleDateString("es-PE")}, antes del cierre del mes${data.errorActualizar ? ` (no se pudo actualizar: ${String(data.errorActualizar).slice(0, 90)})` : ". Carga tus accesos SOL y repite"}` };
-      return { ok: true, nota: `${b?.comprobantes ?? 0} comprobante(s)${data.desdeCache ? " · ya guardado" : data.reemplazo ? ` · actualizado desde SUNAT (el guardado tenía ${data.reemplazo.comprobantes})` : " · extraído de SUNAT"}${data.enCurso ? " · mes en curso" : ""}` };
+      return { ok: true, nota: `${b?.comprobantes ?? 0} comprobante(s)${data.desdeCache ? ` · ya guardado el ${new Date(data.cacheAt).toLocaleDateString("es-PE")} (no se reconsultó SUNAT; marca «Refrescar» para actualizarlo)` : data.reemplazo ? ` · actualizado desde SUNAT (el guardado tenía ${data.reemplazo.comprobantes})` : " · extraído de SUNAT"}${data.enCurso ? " · mes en curso" : ""}` };
     }
     return { ok: false, nota: "SUNAT sigue generando el archivo. Vuelve a pulsar el botón en unos minutos (lo retoma)." };
   }
