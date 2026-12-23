@@ -243,6 +243,40 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
     columna «Comprobante» de StarSoft) para ubicarlo; el asiento sale también en las demás listas y en el Excel (columnas
     al final + hoja «Con otro número»). Si el asiento repetido no tiene comprobante libre en el SIRE queda «solo en
     contabilidad» con la nota «Documento repetido…». Probado: 10 comprobaciones + las 51 anteriores + ruta 16.
+- **Registro de Compras (StarSoft) vs Detalle SIRE de compras** (dic-2026, pedido del dueño; 4.ª sección del Análisis RTP:
+  `ComprasSireRtp.tsx`, `POST /api/analisis-compras/compras-sire` con `bloqueoModulo("analisis-rtp")`; **no consulta SUNAT**).
+  Entrada = el «REGISTRO DE COMPRAS» que StarSoft exporta a Excel, **una pestaña por MES** (ENE…NOV) de una empresa (caso
+  real `RTP COMPRAS ANUALES.xlsx`: 11 hojas, 1,142 comprobantes) o una por empresa; se suben **varios Excel o un ZIP con
+  todo**, de una o varias empresas (mismos topes que ingresos; `expandir` de `ingresosEntrada.ts`). Cada hoja: fila 1 razón
+  social + "REGISTRO DE COMPRAS ENERO DEL 2026", fila 2 RUC; títulos Fecha · Fecha Venc. · [tipo, sin título] · Comprob.
+  "F001 123427" · RUC · Proveedor · Base Imponible ×3 · Adquisiciones no Gravadas · I.G.V. ×3 (o ×4 con «I.G.V. Ley N.° 31556»
+  + una columna «Tasa IGV» que NO es importe) · Otros Tributos · Total · Doc. Refe. · T. Camb. · **Comp. Con "04 - 0001" = el
+  asiento**; la última fila (sin Comprob.) trae los totales → la lectura se COMPRUEBA contra ella (`RegistroMes.cuadra`).
+  · `src/lib/comprasSire.ts` (puro): `leerRegistroCompras(rows, hoja, archivo)`, `partirComprobante` ("001  274" físico,
+    "118  2026 167542" DUA = aduana · año · número, "5444901" sin serie), NC (tipo 07) siempre en negativo en los dos lados,
+    `conciliarCompras(empresa, ruc, registros, SireMes[], apoyo)` contra el SIRE de TODOS los meses a la vez. Pases: (1) tipo +
+    serie + número + RUC · (2) mismo proveedor, serie y número con otro tipo · (3) mismo tipo/serie/número con otro RUC e igual
+    total · (4) mismo proveedor, número y total con otra serie · (5) mismo proveedor y total, fecha ≤ 5 días, otro número
+    (4 y 5 = `num-distinto`, «verificar»). Se compara TOTAL e IGV con `TOLERANCIA_COMPRA` = S/ 0.10; en moneda extranjera la
+    diferencia se explica por el tipo de cambio (el SIRE ya viene en soles). Estados: ok · dif-monto · num-distinto ·
+    solo-contable · **sin-sire** (falta el SIRE del mes de emisión, del vencimiento o del registro: no verificable, NO es
+    faltante) · falta-registrar. Un comprobante anotado dos veces = «Registrado dos veces». Serie numérica = comprobante
+    físico (la propuesta del SIRE normalmente no lo trae). Meses de **apoyo** = anteriores al primer registro en los que se
+    emitió algo (hasta 12 atrás): su SIRE solo sirve para encontrar esos comprobantes, lo que falte de ellos no se informa.
+  · `src/lib/comprasSireAnalisis.ts`: `leerEntradasCompras` (cada hoja por su contenido: Registro de Compras, Detalle SIRE de
+    compras —«Serie del CDP», sin la hoja «Excluidos»— o TXT) y `analizarCompras` (empresa por el RUC de la hoja → Clientes;
+    si no, por nombre con `buscarEmpresa`; SIRE de cada mes = el subido o `Cliente.sireDetalle["compras-AAAAMM"]`; guardado
+    antes del cierre = «incompleto», no se usa).
+  · `src/lib/comprasSireExcel.ts` — **formato pedido por el dueño (su «Cruce SIRE vs Ventas»)**: hoja **Resumen** (1. cuadro
+    por mes con FÓRMULAS: Comprob. en SIRE · Están en contabilidad · Faltan · Total SIRE · Total contable · Diferencia · Total
+    que falta · IGV que falta · Resultado; 2. compras de contabilidad que no figuran en el SIRE por situación y tipo; 3. cuadre
+    con el total del registro; Notas), hoja **Faltan en contabilidad** (A falta registrar · B en contabilidad y no en el SIRE ·
+    C diferencias de monto · D con otra serie o número; con asiento y comentario) y hoja **Todos los comprobantes** con filtro.
+    Arial, encabezados azul 1F3864, totales E7EBF3, A en rojo claro, B en amarillo. Varias empresas = ZIP + `00-RESUMEN.xlsx`.
+  Probado: registro real leído exacto (las 11 filas de totales) + SIRE ARMADO a partir de él con casos sembrados = 20
+  comprobaciones; ruta 16 (Excel solo, registro partido en dos Excel + SIRE subido, ZIP con dos empresas, 401, 422); pantalla.
+  ⚠️ Falta la primera corrida con el Detalle SIRE de compras real de RTP: ahí se verá cómo trae SUNAT los recibos de
+  servicios (tipo 14), los documentos de bancos y la DUA, y habrá que afinar las llaves si no calzan.
 - **Empresas de SIMULACIÓN** (`src/lib/demo.ts`, `demoRutas.ts`, panel `DemoSupremo.tsx` en Supremo,
   `/api/demo`): 4 empresas ficticias (RUC 20 sana, RUC 20 con riesgos, RUC 10 con negocio, RUC 10
   sin negocio) con datos en todos los módulos (SUNAT, SIRE resumen/detalle/estado, buzón, DJ mensual
