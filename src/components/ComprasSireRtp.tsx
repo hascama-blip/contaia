@@ -14,7 +14,7 @@ interface Fila {
 interface Lista { total: number; filas: Fila[] }
 interface Mes {
   periodo: string; mes: string; sire: string; nota: string; origen: string; guardado: string; nSire: number; totalSire: number; igvSire: number; enContab: number; totalContab: number; difMonto: number; numDistinto: number;
-  faltan: number; totalFalta: number; igvFalta: number; nRegistro: number; totalRegistro: number; pieRegistro: number | null; registroCuadra: boolean | null; hayRegistro: boolean;
+  faltan: number; totalFalta: number; igvFalta: number; nRegistro: number; totalRegistro: number; pieRegistro: number | null; registroCuadra: boolean | null; hayRegistro: boolean; dudoso?: boolean;
 }
 interface Empresa {
   clave: string; empresa: string; ruc: string; clienteId: string | null; excel: string; sireMasAntiguo: string; archivos: string[]; sireSubido: number; sireGuardado: number; anio: number; avisos: string[];
@@ -39,7 +39,7 @@ const SIT: Record<string, { t: string; c: string }> = {
   ok: { t: "SIRE disponible", c: "bg-emerald-100 text-emerald-800" }, "sin-movimiento": { t: "SIRE sin movimiento", c: "bg-slate-100 text-slate-600" },
   falta: { t: "Falta el SIRE", c: "bg-red-100 text-red-700" }, incompleto: { t: "SIRE incompleto", c: "bg-red-100 text-red-700" }, ilegible: { t: "SIRE ilegible", c: "bg-red-100 text-red-700" },
 };
-const resultado = (m: Mes) => (m.sire === "sin-movimiento" ? "SIRE sin movimiento" : m.sire !== "ok" ? "Falta el Detalle SIRE" : m.faltan ? (m.faltan === 1 ? "Falta 1" : `Faltan ${N(m.faltan)}`) : Math.abs(m.totalSire - m.totalContab) < 0.005 ? "Completo" : "Completo, con diferencia de monto");
+const resultado = (m: Mes) => (m.dudoso ? "SIRE sin movimiento: volver a extraerlo" : m.sire === "sin-movimiento" ? "SIRE sin movimiento" : m.sire !== "ok" ? "Falta el Detalle SIRE" : m.faltan ? (m.faltan === 1 ? "Falta 1" : `Faltan ${N(m.faltan)}`) : Math.abs(m.totalSire - m.totalContab) < 0.005 ? "Completo" : "Completo, con diferencia de monto");
 
 function Tabla({ lista, modo }: { lista: Lista; modo: "faltan" | "contable" | "dif" | "otro" }) {
   if (!lista.total) return null;
@@ -121,7 +121,7 @@ export default function ComprasSireRtp() {
   }
 
   const e = res?.empresas?.[sel];
-  const mesesSin = e ? e.porMes.filter((m) => m.sire !== "ok" && m.sire !== "sin-movimiento") : [];
+  const mesesSin = e ? e.porMes.filter((m) => (m.sire !== "ok" && m.sire !== "sin-movimiento") || m.dudoso) : [];
   const pesoMb = archivos.reduce((a, f) => a + f.size, 0) / 1024 / 1024;
   const sum = (f: (m: Mes) => number) => (e ? e.porMes.reduce((a, m) => a + f(m), 0) : 0);
 
@@ -171,7 +171,7 @@ export default function ComprasSireRtp() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {res.empresas.map((x, i) => {
-                    const sin = x.porMes.filter((m) => m.sire !== "ok" && m.sire !== "sin-movimiento").length;
+                    const sin = x.porMes.filter((m) => (m.sire !== "ok" && m.sire !== "sin-movimiento") || m.dudoso).length;
                     return (
                       <tr key={x.clave} className={`cursor-pointer ${i === sel ? "bg-brand-50" : "hover:bg-slate-50"}`} onClick={() => setSel(i)}>
                         <td className="px-2 py-1.5 font-medium text-slate-800">{x.empresa}{x.ruc && <span className="ml-1 font-normal text-slate-400">{x.ruc}</span>}</td>
@@ -251,7 +251,7 @@ export default function ComprasSireRtp() {
                             <td className="px-2 py-1 text-right tabular-nums">{hay ? S(m.totalSire) : "—"}</td><td className="px-2 py-1 text-right tabular-nums">{hay ? S(m.totalContab) : "—"}</td>
                             <td className={`px-2 py-1 text-right tabular-nums ${hay && Math.abs(m.totalSire - m.totalContab) > 0.005 ? "font-semibold text-amber-700" : "text-emerald-700"}`}>{hay ? S(m.totalSire - m.totalContab) : "—"}</td>
                             <td className="px-2 py-1 text-right tabular-nums">{hay ? S(m.totalFalta) : "—"}</td><td className="px-2 py-1 text-right tabular-nums">{hay ? S(m.igvFalta) : "—"}</td>
-                            <td className="whitespace-nowrap px-2 py-1"><span className={`rounded px-2 py-0.5 text-[10px] font-bold ${!hay ? SIT[m.sire]?.c ?? "bg-red-100 text-red-700" : m.faltan ? "bg-red-100 text-red-700" : resultado(m) === "Completo" || m.sire === "sin-movimiento" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{hay ? resultado(m) : SIT[m.sire]?.t ?? "Falta el SIRE"}</span></td>
+                            <td className="whitespace-nowrap px-2 py-1"><span className={`rounded px-2 py-0.5 text-[10px] font-bold ${!hay ? SIT[m.sire]?.c ?? "bg-red-100 text-red-700" : m.faltan || m.dudoso ? "bg-red-100 text-red-700" : resultado(m) === "Completo" || m.sire === "sin-movimiento" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{hay ? resultado(m) : SIT[m.sire]?.t ?? "Falta el SIRE"}</span></td>
                             <td className="whitespace-nowrap px-2 py-1 text-right text-[11px] tabular-nums text-slate-500">{m.hayRegistro ? <>{N(m.nRegistro)} · {S(m.pieRegistro ?? m.totalRegistro)}{m.registroCuadra === false && <span className="ml-1 font-semibold text-red-700">no cuadra</span>}</> : <span className="font-semibold text-amber-700">no se subió</span>}</td>
                             <td className="whitespace-nowrap px-2 py-1 text-[11px]">
                               {m.origen === "subido" ? <span className="text-slate-500">Subido en este envío</span>

@@ -277,6 +277,14 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
   comprobaciones; ruta 16 (Excel solo, registro partido en dos Excel + SIRE subido, ZIP con dos empresas, 401, 422); pantalla.
   ⚠️ Falta la primera corrida con el Detalle SIRE de compras real de RTP: ahí se verá cómo trae SUNAT los recibos de
   servicios (tipo 14), los documentos de bancos y la DUA, y habrá que afinar las llaves si no calzan.
+  **Primera corrida real (BREVETES APURIMAC ene–nov 2026: 244 en SIRE, 243 en contabilidad, 1 falta)**: recibos tipo 14,
+  facturas y bancos calzan. Hallazgo: junio estaba guardado en Detalle SIRE **SIN MOVIMIENTO (0 comprobantes)** y el registro
+  de junio tenía 18 → salían como «B. en contabilidad y no en el SIRE» y el dueño no entendía por qué si el cuadro 1 decía
+  «completo». Ahora un mes «sin movimiento» cuyo registro SÍ tiene comprobantes es **dudoso** (`MesCompra.dudoso`, `dudosos`
+  en `conciliarCompras`): sus comprobantes quedan «no verificables» con la nota «…guardado SIN MOVIMIENTO… vuelve a extraerlo
+  con Refrescar», el Resultado del mes sale en rojo («SIRE sin movimiento y N en el registro: volver a extraerlo») y hay un
+  aviso. Sin registro ese mes, «sin movimiento» sigue siendo válido. En el Excel, el cuadro 2 une A:C y D:E (el texto se
+  cortaba: una celda con "" no deja desbordar). Probado: 7 comprobaciones + las 20 anteriores.
 - **Empresas de SIMULACIÓN** (`src/lib/demo.ts`, `demoRutas.ts`, panel `DemoSupremo.tsx` en Supremo,
   `/api/demo`): 4 empresas ficticias (RUC 20 sana, RUC 20 con riesgos, RUC 10 con negocio, RUC 10
   sin negocio) con datos en todos los módulos (SUNAT, SIRE resumen/detalle/estado, buzón, DJ mensual

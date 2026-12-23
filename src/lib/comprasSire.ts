@@ -187,6 +187,8 @@ export interface MesCompra {
   faltan: number; totalFalta: number; igvFalta: number; baseFalta: number;
   /** Del Registro de Compras de ese mes (la hoja). */
   nRegistro: number; totalRegistro: number; pieRegistro: number | null; registroCuadra: boolean | null; hayRegistro: boolean;
+  /** El SIRE del mes está guardado «sin movimiento» pero el registro de ese mes tiene comprobantes: hay que volver a extraerlo. */
+  dudoso: boolean;
 }
 export interface GrupoNoSire { situacion: string; tipo: string; n: number; total: number }
 export interface ConciliacionCompras {
@@ -219,7 +221,11 @@ export function conciliarCompras(empresa: string, ruc: string, registros: Regist
   const cont = registros.flatMap((r) => r.comprobantes);
   const periodosReg = Array.from(new Set(registros.map((r) => r.periodo).filter(Boolean))).sort();
   const estadoMes = new Map<string, SireMes>(sire.map((s) => [s.periodo, s]));
-  const hay = (p: string) => { const e = estadoMes.get(p)?.estado; return e === "ok" || e === "sin-movimiento"; };
+  // Un mes guardado «sin movimiento» mientras el registro de ESE mes sí tiene comprobantes es sospechoso (caso real:
+  // Brevetes Apurímac jun-2026, SIRE con 0 comprobantes y 18 en el registro; los demás meses traían de 17 a 34): lo más
+  // probable es que la extracción de ese mes no trajo datos. No se da por bueno: lo de ese mes queda «no verificable».
+  const dudosos = new Set(sire.filter((s) => s.estado === "sin-movimiento" && !apoyo.has(s.periodo) && registros.some((r) => r.periodo === s.periodo && r.comprobantes.length > 0)).map((s) => s.periodo));
+  const hay = (p: string) => { const e = estadoMes.get(p)?.estado; return e === "ok" || (e === "sin-movimiento" && !dudosos.has(p)); };
 
   // SIRE de todos los meses: tipo + serie + número + RUC del proveedor.
   interface S { c: CompNorm; periodo: string; total: number; igv: number; base: number; usado: boolean }
@@ -308,7 +314,11 @@ export function conciliarCompras(empresa: string, ruc: string, registros: Regist
       const meses = Array.from(new Set([perDe(c.fecha), perDe(c.fechaVenc), c.periodo].filter(Boolean)));
       const sin = meses.filter((p) => !hay(p));
       if (dup) { f.estado = "solo-contable"; f.obs = `Registrado dos veces: el mismo comprobante ya está en ${dup.hoja ? `la hoja ${dup.hoja}` : "el registro"}${dup.asiento ? `, asiento ${dup.asiento}` : ""}.`; }
-      else if (sin.length) { f.estado = "sin-sire"; f.obs = `Falta el Detalle SIRE de compras de ${sin.map(mesTxt).join(" y ")}: no se puede verificar.`; }
+      else if (sin.length) {
+        const dud = sin.filter((p) => dudosos.has(p)), falt = sin.filter((p) => !dudosos.has(p));
+        f.estado = "sin-sire";
+        f.obs = [falt.length ? `Falta el Detalle SIRE de compras de ${falt.map(mesTxt).join(" y ")}.` : "", dud.length ? `El Detalle SIRE de ${dud.map(mesTxt).join(" y ")} está guardado SIN MOVIMIENTO aunque el registro tiene comprobantes de ese mes: vuelve a extraerlo con «Refrescar».` : "", "No se puede verificar."].filter(Boolean).join(" ");
+      }
       else {
         f.estado = "solo-contable";
         f.obs = /^\d+$/.test(c.serie) && c.tipo !== "50" ? "Serie numérica (comprobante físico): la propuesta del SIRE normalmente no lo trae. Verificar si se agregó al RCE."
@@ -343,7 +353,7 @@ export function conciliarCompras(empresa: string, ruc: string, registros: Regist
   const porMes: MesCompra[] = periodos.map((periodo) => {
     const s = estadoMes.get(periodo); const regs = registros.filter((r) => r.periodo === periodo);
     const r: MesCompra = {
-      periodo, mes: nombrePeriodo(periodo), sire: s?.estado ?? "falta", nota: s?.nota ?? "Falta extraer el Detalle SIRE de compras", origen: s?.origen ?? "", guardado: s?.guardado ?? "",
+      periodo, mes: nombrePeriodo(periodo), sire: s?.estado ?? "falta", dudoso: dudosos.has(periodo), nota: dudosos.has(periodo) ? "SIRE guardado sin movimiento, pero el registro tiene comprobantes: volver a extraerlo" : s?.nota ?? "Falta extraer el Detalle SIRE de compras", origen: s?.origen ?? "", guardado: s?.guardado ?? "",
       nSire: 0, totalSire: 0, igvSire: 0, enContab: 0, totalContab: 0, igvContab: 0, difMonto: 0, numDistinto: 0, faltan: 0, totalFalta: 0, igvFalta: 0, baseFalta: 0,
       nRegistro: regs.reduce((x, g) => x + g.comprobantes.length, 0), totalRegistro: r2(regs.reduce((x, g) => x + g.suma.total, 0)),
       pieRegistro: regs.length && regs.every((g) => g.pie) ? r2(regs.reduce((x, g) => x + (g.pie?.total ?? 0), 0)) : null,
@@ -387,6 +397,7 @@ export function conciliarCompras(empresa: string, ruc: string, registros: Regist
   if (repetidoDe.size) avisos.push(`${repetidoDe.size} comprobante(s) están anotados dos veces en el registro de compras (ver «Solo en contabilidad»).`);
   const sinReg = porMes.filter((m) => !m.hayRegistro && m.nSire > 0);
   if (sinReg.length) avisos.push(`No se subió el Registro de Compras de ${sinReg.map((m) => m.mes).join(", ")}: lo del SIRE de ese mes que no esté en otro mes figura como «falta registrar».`);
+  for (const m of porMes.filter((x) => x.dudoso)) avisos.push(`El Detalle SIRE de compras de ${m.mes} está guardado SIN MOVIMIENTO (0 comprobantes), pero el Registro de Compras de ese mes tiene ${m.nRegistro}. Lo más probable es que esa extracción no trajo datos: vuelve a extraer ${m.mes} en Detalle SIRE con «Refrescar» y analiza otra vez. Mientras tanto, esos comprobantes figuran como «no verificables».`);
   const sinMes = porMes.filter((m) => m.sire !== "ok" && m.sire !== "sin-movimiento");
   if (sinMes.length) avisos.push(`Falta el Detalle SIRE de compras de ${sinMes.map((m) => m.mes).join(", ")}: lo registrado en esos meses no se puede verificar.`);
   return {
