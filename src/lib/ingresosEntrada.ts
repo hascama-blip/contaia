@@ -27,7 +27,7 @@ const base = (n: string) => n.split(/[\\/]/).pop() ?? n;
 const oculto = (n: string) => /(^|\/)(__MACOSX|\.[^/]*)(\/|$)/.test(n) || base(n).startsWith("~$");
 
 /** Abre los ZIP (un nivel de ZIP dentro de ZIP) y devuelve la lista plana de archivos. */
-function expandir(archivos: ArchivoEntrada[], avisos: string[]): ArchivoEntrada[] {
+export function expandir(archivos: ArchivoEntrada[], avisos: string[]): ArchivoEntrada[] {
   const out: ArchivoEntrada[] = [];
   const abrir = (a: ArchivoEntrada, nivel: number) => {
     if (!/\.zip$/i.test(a.nombre)) { out.push(a); return; }

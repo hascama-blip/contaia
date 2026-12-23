@@ -3,6 +3,7 @@
 import { useState } from "react";
 import ConciliacionSireRtp from "@/components/ConciliacionSireRtp";
 import IngresosSireRtp from "@/components/IngresosSireRtp";
+import ComprasSireRtp from "@/components/ComprasSireRtp";
 import {
   Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -469,6 +470,8 @@ export default function AnalisisComprasPanel() {
       <ConciliacionSireRtp libro="compras" />
       {/* Ingresos: reporte de la cuenta 70 (PDF de movimientos por cuenta) vs Detalle SIRE de todos los meses */}
       <IngresosSireRtp />
+
+      <ComprasSireRtp />
     </section>
   );
 }
