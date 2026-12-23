@@ -71,9 +71,9 @@ export async function excelCompras(e: ResultadoCompras): Promise<Buffer> {
     const hay = m.sire === "ok";
     const resultado = hay
       ? f(`IF(C${n}=0,"Sin comprobantes en el SIRE",IF(E${n}=0,IF(ABS(H${n})<0.005,"Completo","Completo, con diferencia de monto"),IF(E${n}=1,"Falta 1","Faltan "&E${n})))`, m.faltan === 0 ? (Math.abs(m.totalSire - m.totalContab) < 0.005 ? "Completo" : "Completo, con diferencia de monto") : m.faltan === 1 ? "Falta 1" : `Faltan ${m.faltan}`)
-      : m.sire === "sin-movimiento" ? "SIRE sin movimiento" : m.sire === "incompleto" ? "SIRE incompleto: volver a extraerlo" : m.sire === "ilegible" ? "SIRE ilegible: volver a extraerlo" : "Falta el Detalle SIRE";
+      : m.dudoso ? `SIRE sin movimiento y ${m.nRegistro} en el registro: volver a extraerlo` : m.sire === "sin-movimiento" ? "SIRE sin movimiento" : m.sire === "incompleto" ? "SIRE incompleto: volver a extraerlo" : m.sire === "ilegible" ? "SIRE ilegible: volver a extraerlo" : "Falta el Detalle SIRE";
     fila(ws, n, [txt(MESES_LARGO[Number(m.periodo.slice(4)) - 1] ?? m.mes, { al: { horizontal: "left" } }), txt(m.periodo), ent(m.nSire), ent(m.enContab), ent(m.faltan), imp(m.totalSire), imp(m.totalContab),
-      imp(f(`F${n}-G${n}`, r2(m.totalSire - m.totalContab))), imp(m.totalFalta), imp(m.igvFalta), txt(resultado, hay ? {} : { font: F({ bold: true, color: { argb: "FFB91C1C" } }) })]);
+      imp(f(`F${n}-G${n}`, r2(m.totalSire - m.totalContab))), imp(m.totalFalta), imp(m.igvFalta), txt(resultado, hay || (m.sire === "sin-movimiento" && !m.dudoso) ? {} : { font: F({ bold: true, color: { argb: "FFB91C1C" } }) })]);
     n++;
   }
   if (c.anteriores.n) {
@@ -98,16 +98,18 @@ export async function excelCompras(e: ResultadoCompras): Promise<Buffer> {
   }
   ws.getRow(n).height = 20; n++;
   const ini2 = n;
-  if (!c.noEnSire.length) { fila(ws, n, [txt("Ninguna.", { al: { horizontal: "left" }, font: F({ italic: true, color: { argb: "FF7F7F7F" } }) }), null, null, txt(""), null, ent(0), imp(0)]); n++; }
-  for (const g of c.noEnSire) { fila(ws, n, [txt(g.situacion, { al: { horizontal: "left" } }), ent(""), ent(""), txt(g.tipo), ent(""), ent(g.n), imp(g.total)]); n++; }
+  const une = (k2: number) => { ws.mergeCells(k2, 1, k2, 3); ws.mergeCells(k2, 4, k2, 5); }; // Situación y Tipo ocupan varias columnas: sin unir, el texto se corta
+  if (!c.noEnSire.length) { fila(ws, n, [txt("Ninguna.", { al: { horizontal: "left" }, font: F({ italic: true, color: { argb: "FF7F7F7F" } }) }), ent(""), ent(""), txt(""), ent(""), ent(0), imp(0)]); une(n); n++; }
+  for (const g of c.noEnSire) { fila(ws, n, [txt(g.situacion, { al: { horizontal: "left" } }), ent(""), ent(""), txt(g.tipo), ent(""), ent(g.n), imp(g.total)]); une(n); n++; }
   const tot2 = n;
   fila(ws, tot2, [txt("Total", { al: { horizontal: "left" } }), ent(""), ent(""), ent(""), ent(""), ent(f(`SUM(F${ini2}:F${tot2 - 1})`, c.noEnSire.reduce((a, g) => a + g.n, 0))), imp(f(`SUM(G${ini2}:G${tot2 - 1})`, r.totalNoSire))], B);
+  une(tot2);
   n += 2;
 
   seccion(ws, n, "3. Cuadre con el total del Registro de Compras"); n++;
   const enSire = r2(sum((m) => m.totalContab) + c.anteriores.totalContab), totalReg = r.pieTotal ?? r.totalContable;
   const linea = (t: string, v: ExcelJS.CellValue, negrita = false, azul = false) => {
-    fila(ws, n, [txt(t, { al: { horizontal: "left" }, font: F({ bold: negrita }) }), ent(""), ent(""), ent(""), ent(""), ent(""), imp(v, { font: F({ bold: negrita, ...(azul ? { color: { argb: "FF0000FF" } } : {}) }) })]); n++;
+    fila(ws, n, [txt(t, { al: { horizontal: "left" }, font: F({ bold: negrita }) }), ent(""), ent(""), ent(""), ent(""), ent(""), imp(v, { font: F({ bold: negrita, ...(azul ? { color: { argb: "FF0000FF" } } : {}) }) })]); ws.mergeCells(n, 1, n, 6); n++;
   };
   const a1 = n; linea("Total contable de los comprobantes que están en el SIRE (cuadro 1)", f(`G${tot1}`, enSire));
   linea("Compras en contabilidad que no figuran en el SIRE (cuadro 2)", f(`G${tot2}`, r.totalNoSire));
@@ -139,7 +141,7 @@ export async function excelCompras(e: ResultadoCompras): Promise<Buffer> {
   const w2 = wb.addWorksheet("Faltan en contabilidad", { views: [{ showGridLines: false, state: "frozen", ySplit: 5 }], pageSetup: { fitToPage: true, fitToWidth: 1, fitToHeight: 0, orientation: "landscape" } });
   w2.columns = [15, 12, 18, 8, 12, 16, 48, 13, 13, 13, 60].map((width) => ({ width }));
   w2.getCell("A1").value = "Diferencias entre el SIRE y el registro de compras"; w2.getCell("A1").font = F({ bold: true, size: 14, color: { argb: AZUL } });
-  w2.getCell("A2").value = "Importes en soles. El asiento contable es el número «Comp. Con» del registro."; w2.getCell("A2").font = F({ color: { argb: GRIS } });
+  w2.getCell("A2").value = "A = está en el SIRE y falta en contabilidad · B = está en contabilidad y no en el SIRE · C y D = está en los dos con algo distinto. Importes en soles; el asiento es el «Comp. Con» del registro."; w2.getCell("A2").font = F({ color: { argb: GRIS } });
   w2.getCell("A3").value = "RAZÓN SOCIAL:"; w2.getCell("A3").font = F({ bold: true, size: 11 }); w2.getCell("C3").value = e.empresa; w2.getCell("C3").font = F({ bold: true, size: 11 });
   w2.getCell("A4").value = "RUC:"; w2.getCell("A4").font = F({ bold: true, size: 11 }); w2.getCell("C4").value = e.ruc; w2.getCell("C4").font = F({ bold: true, size: 11 }); w2.getCell("C4").alignment = { horizontal: "left" };
   let k = 6;
