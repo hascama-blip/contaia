@@ -52,6 +52,30 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
   sire[], buzon, declaraciones[]. Setters: setSunatInfo, setSireResumen, setBuzon,
   setDiagnostico, addDeclaracion, deleteDeclaracion.
 - `src/lib/types.ts` — tipos de dominio.
+- **Detalle SIRE en archivos — por qué Radar estaba lento (dic-2026)**. Medido en producción: `store.json` de **112 MB**, 5
+  reinicios del contenedor y 2 «heap out of memory» en 72 h. Causa: `readStore` lee e interpreta el almacén ENTERO en cada
+  llamada (sin caché; una pantalla lo llama 3–4 veces) y el 57 % de los datos eran las filas de `Cliente.sireDetalle` (más de
+  150,000 comprobantes tras extraer el año de las empresas de RTP); además el archivo se guardaba con sangría (57 % del
+  tamaño). Con 128 MB: cada lectura ≈ 1 s con el servidor bloqueado, Clientes 3.1 s, y 5 personas a la vez agotaban la memoria.
+  **Ahora** las filas viven en `DATA_DIR/sire-detalle/<clienteId>/<tipo-periodo>.json` (`SIRE_DIR`; `{ filas, noIncluidos }`)
+  y `store.json` guarda solo la ficha del bloque (`columnas`, `comprobantes`, `at`, `enArchivo: true`, `nFilas`), sin sangría.
+  · Para el código nada cambia: `cliente.sireDetalle[clave].filas` (y `.noIncluidos.filas`) es una propiedad **perezosa**
+    (`enlazarSire` en `readStore`): lee el archivo la primera vez que se usa. **NO es enumerable**: al convertir la empresa a
+    JSON (respuesta al navegador, props) o copiar con `{ ...bloque }` las filas NO viajan → pedirlas siempre con `bloque.filas`
+    (p. ej. `{ ...ni, filas: ni.filas }` en la ruta del Detalle SIRE). Si el archivo falta, `filas` es `undefined` (= «falta
+    extraer»), nunca `[]`. Un mes sin movimiento sigue dentro de store.json con `filas: []` y sin archivo.
+  · `writeStore` → `externalizarSire`: escribe el archivo de todo bloque que traiga filas en memoria (nuevo o cambiado) ANTES
+    de store.json, y no toca el de un bloque sin cambios (`regFilas`/`regNi`, WeakMap en `globalThis`). Así la **migración es
+    automática**: la primera escritura tras actualizar saca todas las filas (≈ 2 s) y antes guarda
+    `DATA_DIR/store-antes-de-separar-sire.json` (copia del almacén anterior; se puede borrar cuando todo esté verificado).
+    `programarMigracionSire` la fuerza en la primera lectura. Un respaldo antiguo restaurado se vuelve a separar solo.
+  · `deleteCliente` y el cambio de RUC borran la carpeta de la empresa. El ZIP de respaldo (`backup.ts`) incluye y restaura
+    `sire-detalle/`; `respaldo-s3.sh` ya copia todo `/var/data`. ⚠️ El «backup rápido» (solo store.json) ya NO trae las filas.
+  Resultado (mismo almacén de 128 MB): store.json 5.7 MB · lectura 1,034 → 35 ms · Clientes 3.1 s → 0.12 s · 25 personas a la
+  vez sin caída. Probado: 16 comprobaciones sobre una copia de producción (las filas de los 121 bloques idénticas, el resto del
+  almacén idéntico), 10 de rutas (Detalle SIRE, ZIP, ficha, proyección), 3 de respaldo y las 32 de ingresos/compras vs SIRE.
+  ⚠️ Pendiente si vuelve a hacer falta: leer el almacén UNA vez por solicitud (hoy 3–4) y sacar o limitar `visor.capturas`
+  (400 capturas = 4.7 de los 5.7 MB que quedan). ⚠️ Regla: nada pesado y creciente debe guardarse dentro de store.json.
 - `src/lib/sunat.ts` — consulta RUC. Proveedores: decolecta (default, token), apisnet, oficial SOL, mock. `SUNAT_PROVIDER=auto`.
 - `src/lib/sire.ts` — SIRE (OAuth2). Ver detalle abajo.
 - `src/lib/buzon.ts` — buzón vía **Playwright** (scraping del portal SOL). Ver abajo.
