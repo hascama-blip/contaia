@@ -50,6 +50,8 @@ export const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
 export const BACKUPS_DIR = path.join(DATA_DIR, "backups");
 /** Filas del Detalle SIRE, FUERA de store.json: un archivo por empresa y mes (ver «Detalle SIRE en archivos»). */
 export const SIRE_DIR = path.join(DATA_DIR, "sire-detalle");
+/** Capturas del Visor (lo que manda la extensión), FUERA de store.json: un archivo por usuario. */
+export const VISOR_DIR = path.join(DATA_DIR, "visor-capturas");
 
 interface Store {
   clientes: Cliente[];
@@ -150,7 +152,8 @@ async function readStore(): Promise<Store> {
       if (c.sireDetalle && enlazarSire(c)) porMigrar = true;
     }
     descifrarSecretos(store);
-    if (porMigrar) { gSire.__radarSireDentro = true; programarMigracionSire(); }
+    if (porMigrar) gSire.__radarSireDentro = true;
+    if (porMigrar || store.visor?.capturas?.length) programarMigracionSire();
     return store;
   } catch {
     return { clientes: [], users: [], cuentasProveedor: {}, rubrosProveedor: {}, acciones: [] };
@@ -1593,9 +1596,12 @@ function programarMigracionSire() {
       void conBloqueoStore(async () => {
         const antes = Date.now();
         const store = await readStore();
+        const conSire = gSire.__radarSireDentro === true;
+        const capturas = await moverCapturasVisor(store);
         await writeStore(store); // la copia del almacén anterior la hace writeStore (ver COPIA_ANTES_SIRE)
         const peso = await fs.stat(STORE_PATH).then((x) => (x.size / 1048576).toFixed(1)).catch(() => "?");
-        console.log(`[sire-detalle] Filas del Detalle SIRE pasadas a archivos en ${Date.now() - antes} ms. store.json pesa ahora ${peso} MB (copia anterior: ${COPIA_ANTES_SIRE}).`);
+        if (conSire) console.log(`[sire-detalle] Filas del Detalle SIRE pasadas a archivos en ${Date.now() - antes} ms. store.json pesa ahora ${peso} MB (copia anterior: ${COPIA_ANTES_SIRE}).`);
+        if (capturas) console.log(`[visor] ${capturas} captura(s) del Visor pasadas a archivos (${VISOR_DIR}). store.json pesa ahora ${peso} MB.`);
       }).catch((e) => { console.error("[sire-detalle] No se pudo migrar:", e instanceof Error ? e.message : e); }).finally(() => { gSire.__radarSireMigra = false; });
     }, 50);
   });
@@ -2539,37 +2545,86 @@ export async function visorUserByToken(token: string): Promise<string | null> {
   return exp === mac ? userId : null;
 }
 
-/** Guarda una captura (máx. 200 por usuario). */
-export async function addVisorCaptura(c: Omit<VisorCaptura, "id" | "at">): Promise<VisorCaptura> {
-  return conBloqueoStore(async () => {
-  const store = await readStore();
-  if (!store.visor) store.visor = {};
-  if (!store.visor.capturas) store.visor.capturas = [];
-  const cap: VisorCaptura = { ...c, id: crypto.randomUUID(), at: new Date().toISOString() };
-  store.visor.capturas.unshift(cap);
-  // Poda: conserva las últimas 200 de este usuario.
-  const suyas = store.visor.capturas.filter((x) => x.userId === cap.userId);
-  if (suyas.length > 200) {
-    const sobran = new Set(suyas.slice(200).map((x) => x.id));
-    store.visor.capturas = store.visor.capturas.filter((x) => !sobran.has(x.id));
-  }
-  await writeStore(store);
-  return cap;
-});
+// ---- Capturas del Visor en archivos (dic-2026) -----------------------------------------------------------------
+// Cada captura que manda la extensión (URL, título, texto y los `datos` crudos de la pantalla de SUNAT, hasta cientos
+// de KB) se guardaba DENTRO de store.json, 200 por usuario: el 2-dic eran el 82 % del almacén sin el SIRE (400 capturas
+// = 4.7 MB) y ninguna pantalla las lee (lo que se muestra es la matriz, que se calcula al recibir la captura). Además,
+// cada captura reescribía el almacén completo. Ahora van a `DATA_DIR/visor-capturas/<usuario>.jsonl` (una línea por
+// captura) y guardarlas ya no toca store.json. Sirven solo para revisar qué mandó la extensión.
+const MAX_CAPTURAS = 200;
+const MAX_BYTES_CAPTURAS = 4 * 1024 * 1024; // por usuario; al pasarlo se recorta a las más recientes
+const MAX_DATOS_CAPTURA = 256 * 1024;       // `datos` de una captura; más grande no se guarda (queda la nota)
+const rutaCapturas = (userId: string) => path.join(VISOR_DIR, `${nombreSeguro(userId)}.jsonl`);
+const gVisor = globalThis as unknown as { __radarVisorCola?: Map<string, Promise<void>> };
+const colaVisor: Map<string, Promise<void>> = gVisor.__radarVisorCola ?? (gVisor.__radarVisorCola = new Map());
+/** Una escritura a la vez por usuario (las capturas llegan en ráfaga mientras se navega en SUNAT). */
+function enColaVisor<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  const r = (colaVisor.get(userId) ?? Promise.resolve()).then(fn);
+  colaVisor.set(userId, r.then(() => {}, () => {}));
+  return r;
+}
+async function leerCapturasArchivo(userId: string): Promise<VisorCaptura[]> {
+  let raw = "";
+  try { raw = await fs.readFile(rutaCapturas(userId), "utf-8"); } catch { return []; }
+  const out: VisorCaptura[] = [];
+  for (const l of raw.split("\n")) { if (!l.trim()) continue; try { out.push(JSON.parse(l)); } catch { /* línea dañada: se ignora */ } }
+  return out;
+}
+async function agregarCapturas(userId: string, caps: VisorCaptura[]): Promise<void> {
+  if (!caps.length) return;
+  await fs.mkdir(VISOR_DIR, { recursive: true });
+  const ruta = rutaCapturas(userId);
+  await fs.appendFile(ruta, caps.map((c) => JSON.stringify(c)).join("\n") + "\n", "utf-8");
+  const peso = await fs.stat(ruta).then((x) => x.size).catch(() => 0);
+  if (peso <= MAX_BYTES_CAPTURAS) return;
+  // Poda: las más recientes que quepan en la mitad del tope (a lo más 200).
+  let lineas = (await fs.readFile(ruta, "utf-8")).split("\n").filter((l) => l.trim()).slice(-MAX_CAPTURAS);
+  let total = lineas.reduce((a, l) => a + l.length + 1, 0);
+  while (lineas.length > 1 && total > MAX_BYTES_CAPTURAS / 2) total -= lineas.shift()!.length + 1;
+  const tmp = `${ruta}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, lineas.join("\n") + "\n", "utf-8");
+  await fs.rename(tmp, ruta);
 }
 
+/** Guarda una captura en el archivo del usuario (no toca store.json). */
+export async function addVisorCaptura(c: Omit<VisorCaptura, "id" | "at">): Promise<VisorCaptura> {
+  const cap: VisorCaptura = { ...c, id: crypto.randomUUID(), at: new Date().toISOString() };
+  if (cap.datos != null) {
+    let n = 0; try { n = JSON.stringify(cap.datos).length; } catch { n = MAX_DATOS_CAPTURA + 1; }
+    if (n > MAX_DATOS_CAPTURA) { cap.datos = null; cap.resumen = `${cap.resumen ? `${cap.resumen} · ` : ""}datos no guardados (${Math.round(n / 1024)} KB)`; }
+  }
+  await enColaVisor(cap.userId, () => agregarCapturas(cap.userId, [cap]));
+  return cap;
+}
+
+/** Las últimas capturas del usuario, la más reciente primero. */
 export async function listVisorCapturas(userId: string): Promise<VisorCaptura[]> {
+  const delArchivo = (await leerCapturasArchivo(userId)).reverse();
   const store = await readStore();
-  return (store.visor?.capturas ?? []).filter((c) => c.userId === userId);
+  const antiguas = (store.visor?.capturas ?? []).filter((c) => c.userId === userId); // aún sin migrar
+  return [...delArchivo, ...antiguas].slice(0, MAX_CAPTURAS);
 }
 
 export async function clearVisorCapturas(userId: string): Promise<void> {
+  await enColaVisor(userId, () => fs.rm(rutaCapturas(userId), { force: true }).catch(() => {}));
   return conBloqueoStore(async () => {
   const store = await readStore();
-  if (!store.visor?.capturas) return;
+  if (!store.visor?.capturas?.some((c) => c.userId === userId)) return;
   store.visor.capturas = store.visor.capturas.filter((c) => c.userId !== userId);
   await writeStore(store);
 });
+}
+
+/** Migración: pasa a archivos las capturas que aún estén dentro del almacén. Devuelve cuántas movió. */
+async function moverCapturasVisor(store: Store): Promise<number> {
+  const caps = store.visor?.capturas ?? [];
+  if (!caps.length) return 0;
+  const porUsuario = new Map<string, VisorCaptura[]>();
+  for (const c of caps) { if (!c?.userId) continue; const l = porUsuario.get(c.userId); if (l) l.push(c); else porUsuario.set(c.userId, [c]); }
+  // En el almacén estaban de la más nueva a la más antigua; en el archivo van en orden de llegada.
+  for (const [userId, lista] of porUsuario) await enColaVisor(userId, () => agregarCapturas(userId, lista.slice().reverse()));
+  store.visor!.capturas = [];
+  return caps.length;
 }
 
 // ---- Visor: matriz año×mes (SIRE / DJ mensual / DJ anual) -------------------

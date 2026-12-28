@@ -1,7 +1,7 @@
 import { promises as fs } from "fs";
 import path from "path";
 import { zipSync, unzipSync } from "fflate";
-import { DATA_DIR, STORE_PATH, UPLOADS_DIR, BACKUPS_DIR, SIRE_DIR, conBloqueoStore } from "./db";
+import { DATA_DIR, STORE_PATH, UPLOADS_DIR, BACKUPS_DIR, SIRE_DIR, VISOR_DIR, conBloqueoStore } from "./db";
 
 // ============================================================
 //  Backup y restauración de la "base de datos" del proyecto
@@ -21,6 +21,8 @@ export async function crearBackupZip(): Promise<Buffer> {
   await agregarCarpeta(archivos, UPLOADS_DIR, "uploads");
   // Filas del Detalle SIRE (viven fuera de store.json, un archivo por empresa y mes).
   await agregarCarpeta(archivos, SIRE_DIR, "sire-detalle");
+  // Capturas del Visor (un archivo por usuario; solo sirven para revisar qué mandó la extensión).
+  await agregarCarpeta(archivos, VISOR_DIR, "visor-capturas");
   await agregarCarpeta(archivos, BACKUPS_DIR, "backups");
   // Registro de accesos (evidencia): se respalda, pero restaurar NO lo pisa.
   await agregarCarpeta(archivos, path.join(DATA_DIR, "accesos"), "accesos");
