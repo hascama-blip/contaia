@@ -36,7 +36,8 @@ export interface EntradasPlan {
   percepciones: number;
   /** Retenciones de IGV del periodo (y saldo de retenciones no aplicadas). */
   retenciones: number;
-  /** Saldo a favor de renta / pagos a cuenta en exceso aplicables. */
+  /** YA NO SE USA (regla del dueño, dic-2026): el saldo a favor solo cubre el IGV, nunca la renta. Se conserva el
+   *  campo porque hay periodos guardados con él; el cálculo lo ignora. */
   saldoFavorRenta: number;
 }
 
@@ -129,8 +130,10 @@ export function calcularPlaneamiento(s: SireResumen, e: EntradasPlan, historial:
   } else {
     pago = r2(Math.max(0, ingresos) * tasa / 100);
   }
-  const saldoRentaAp = r2(Math.min(Math.max(0, e.saldoFavorRenta), pago));
-  const renta = r2(pago - saldoRentaAp);
+  // Regla del dueño (dic-2026): el saldo a favor NUNCA cubre la renta, solo el IGV. El pago a cuenta se paga completo
+  // (antes se restaba «saldo a favor de renta», que además se cargaba solo de la casilla 303 del 621 declarado).
+  const saldoRentaAp = 0;
+  const renta = pago;
   const total = r2(igvAPagar + renta);
 
   // ---- Recomendaciones de planeamiento ----

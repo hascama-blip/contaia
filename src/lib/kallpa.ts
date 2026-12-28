@@ -199,9 +199,8 @@ export function creditosDe621(d: Pick<DeclaracionMensual, "periodo" | "casillas"
   if (percepciones) detalle.push(`Percepciones no aplicadas ${S(percepciones)} (casilla 164)`);
   const retenciones = r2(de("165") ?? 0);
   if (retenciones) detalle.push(`Retenciones no aplicadas ${S(retenciones)} (casilla 165)`);
-  const c303 = de("303") ?? 0, c312 = de("312") ?? 0;
-  const saldoFavorRenta = c303 > c312 + 0.5 ? r2(c303 - c312) : 0;
-  if (saldoFavorRenta) detalle.push(`Saldo a favor de renta ${S(saldoFavorRenta)} (casillas 303 − 312)`);
+  // El saldo a favor solo cubre el IGV (regla del dueño): de la renta no se arrastra nada a la proyección.
+  const saldoFavorRenta = 0;
   return { periodo: d.periodo, saldoFavorIgv, percepciones, retenciones, saldoFavorRenta, detalle, hay: detalle.length > 0 };
 }
 
@@ -229,7 +228,6 @@ export function consejoPago(r: ResultadoPlan | null, saldoBn: number | null, per
   const puntos: string[] = [];
   if (r.saldoFavorAnterior > 0) puntos.push(`Se aplica el saldo a favor de IGV del mes anterior: ${S(r.saldoFavorAnterior)}.`);
   if (r.percepcionesAplicadas + r.retencionesAplicadas > 0) puntos.push(`Se aplican percepciones/retenciones por ${S(r.percepcionesAplicadas + r.retencionesAplicadas)}.`);
-  if (r.saldoFavorRentaAplicado > 0) puntos.push(`Se aplica saldo a favor de renta por ${S(r.saldoFavorRentaAplicado)}.`);
   if (r.totalAPagar <= 0) {
     if (r.saldoFavorSiguiente > 0) puntos.push(`Queda saldo a favor de IGV de ${S(r.saldoFavorSiguiente)} para el mes siguiente.`);
     if (r.saldoPercepcionesSiguiente > 0) puntos.push(`Quedan percepciones/retenciones sin aplicar por ${S(r.saldoPercepcionesSiguiente)}.`);
@@ -285,7 +283,6 @@ export function borradorPdt621(p: Proyeccion): FilaPdt[] {
     { seccion: "Renta", casilla: "301", concepto: "Ingresos netos del mes", monto: r.ingresosNetos },
     { seccion: "Renta", casilla: "380 / 315", concepto: `Coeficiente o porcentaje aplicado: ${r.tasaRenta}%`, monto: r.tasaRenta, nota: r.baseTasa },
     { seccion: "Renta", casilla: "312", concepto: "Pago a cuenta de renta (impuesto resultante)", monto: r.pagoACuenta },
-    { seccion: "Renta", casilla: "303", concepto: "Saldo a favor de renta aplicado", monto: r.saldoFavorRentaAplicado },
     { seccion: "Renta", casilla: "307", concepto: "Renta — importe a pagar", monto: r.rentaAPagar },
     { seccion: "Total", casilla: "", concepto: "TOTAL A PAGAR EN EL PDT 621 (IGV + renta)", monto: r.totalAPagar },
   ];
@@ -442,7 +439,7 @@ export function estadoKallpa(c: Cliente, periodo: string, hoy: string, p: Proyec
   const e = p.entradas;
   const creditosAplicados = Boolean(creditos?.hay) && p.guardado
     && Math.abs(e.saldoFavorIgv - (creditos?.saldoFavorIgv ?? 0)) < 0.01 && Math.abs(e.percepciones - (creditos?.percepciones ?? 0)) < 0.01
-    && Math.abs(e.retenciones - (creditos?.retenciones ?? 0)) < 0.01 && Math.abs(e.saldoFavorRenta - (creditos?.saldoFavorRenta ?? 0)) < 0.01;
+    && Math.abs(e.retenciones - (creditos?.retenciones ?? 0)) < 0.01;
   const toca = hoy >= `${periodo.slice(0, 4)}-${periodo.slice(4)}-25`;
   const proyeccion: EstadoKallpa["proyeccion"] = {
     semaforo: !r ? (toca ? "alerta" : "inactivo") : consejo.situacion === "falta" ? "alerta" : consejo.situacion === "sin-saldo" || (creditos?.hay && !creditosAplicados) ? "atencion" : "ok",

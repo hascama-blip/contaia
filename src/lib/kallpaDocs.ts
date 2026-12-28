@@ -380,7 +380,7 @@ export async function procesarDocumentos(
     const e = armarProyeccion(act, p, hoyLima()).entradas;
     const coef = cas("380") > 0 && cas("380") < 1 ? r2(cas("380") * 100) : null;
     await setPlaneamiento(cliente.id, p, {
-      ...e, regimen: regimenes.get(p) ?? e.regimen, ...(d ? { coeficiente: coef, saldoFavorIgv: cas("145"), percepciones: r2(cas("171") + cas("168")), retenciones: r2(cas("179") + cas("176")), saldoFavorRenta: cas("303") } : {}),
+      ...e, regimen: regimenes.get(p) ?? e.regimen, ...(d ? { coeficiente: coef, saldoFavorIgv: cas("145"), percepciones: r2(cas("171") + cas("168")), retenciones: r2(cas("179") + cas("176")), saldoFavorRenta: 0 } : {}),
       at: new Date().toISOString(),
     });
   }

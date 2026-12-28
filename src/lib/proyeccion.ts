@@ -219,6 +219,6 @@ export function limpiarEntradas(b: Partial<Record<keyof PlaneamientoEntradas, un
     regimen: REGIMENES.includes(b?.regimen as Regimen) ? (b!.regimen as Regimen) : regimenPorDefecto,
     coeficiente: coef > 0 && coef < 100 ? coef : null,
     saldoFavorIgv: num(b?.saldoFavorIgv), percepciones: num(b?.percepciones),
-    retenciones: num(b?.retenciones), saldoFavorRenta: num(b?.saldoFavorRenta),
+    retenciones: num(b?.retenciones), saldoFavorRenta: 0,
   };
 }

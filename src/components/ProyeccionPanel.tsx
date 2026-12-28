@@ -27,7 +27,7 @@ const aCampos = (e: EntradasPlan): Campos => ({
 const n = (s: string) => { const v = Number(String(s).replace(/,/g, "")); return Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : 0; };
 const aEntradas = (c: Campos): EntradasPlan => ({
   regimen: c.regimen, coeficiente: n(c.coeficiente) > 0 && n(c.coeficiente) < 100 ? n(c.coeficiente) : null,
-  saldoFavorIgv: c.tieneCredito ? n(c.saldoFavorIgv) : 0, percepciones: n(c.percepciones), retenciones: n(c.retenciones), saldoFavorRenta: n(c.saldoFavorRenta),
+  saldoFavorIgv: c.tieneCredito ? n(c.saldoFavorIgv) : 0, percepciones: n(c.percepciones), retenciones: n(c.retenciones), saldoFavorRenta: 0,
 });
 const iguales = (a: EntradasPlan, b: EntradasPlan) => a.regimen === b.regimen && (a.coeficiente ?? null) === (b.coeficiente ?? null)
   && a.saldoFavorIgv === b.saldoFavorIgv && a.percepciones === b.percepciones && a.retenciones === b.retenciones && a.saldoFavorRenta === b.saldoFavorRenta;
@@ -186,11 +186,11 @@ export default function ProyeccionPanel({ clientes, inicialId, inicialPeriodo }:
                         </div>
                       )}
                     </div>
-                    <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                    <div className="mt-4 grid gap-3 sm:grid-cols-2">
                       <Campo l="Percepciones IGV" ayuda="Del mes + saldo no aplicado" v={campos.percepciones} on={set("percepciones")} />
                       <Campo l="Retenciones IGV" ayuda="Del mes + saldo no aplicado" v={campos.retenciones} on={set("retenciones")} />
-                      <Campo l="Saldo a favor de renta" ayuda="Aplicable a pagos a cuenta" v={campos.saldoFavorRenta} on={set("saldoFavorRenta")} />
                     </div>
+                    <p className="mt-2 text-[11px] text-slate-500">El saldo a favor solo se aplica al IGV. El pago a cuenta de renta se paga completo.</p>
                   </div>
                 )}
                 <div className="grid gap-3 sm:grid-cols-3">
@@ -252,7 +252,6 @@ export default function ProyeccionPanel({ clientes, inicialId, inicialPeriodo }:
                       {campos.regimen === "mype" && <Fila l={`Ingresos acumulados del año (tope 300 UIT = ${soles(r.topeRmt)})`} v={r.ingresosAcumulados} />}
                       <tr className="border-t border-slate-100"><td className="px-3 py-1.5 text-slate-600">Tasa aplicada</td><td className="px-3 py-1.5 text-right text-slate-700">{r.baseTasa || "—"}</td></tr>
                       <Fila l={campos.regimen === "rus" ? "Cuota mensual" : "Pago a cuenta"} v={r.pagoACuenta} fuerte />
-                      <Fila l="(−) Saldo a favor de renta" v={-r.saldoFavorRentaAplicado} />
                       <Fila l="Renta a pagar" v={r.rentaAPagar} total />
                     </Tabla>
                   </div>
