@@ -1,7 +1,7 @@
 import { promises as fs } from "fs";
 import path from "path";
 import { zipSync, unzipSync } from "fflate";
-import { DATA_DIR, STORE_PATH, UPLOADS_DIR, BACKUPS_DIR , conBloqueoStore } from "./db";
+import { DATA_DIR, STORE_PATH, UPLOADS_DIR, BACKUPS_DIR, SIRE_DIR, conBloqueoStore } from "./db";
 
 // ============================================================
 //  Backup y restauración de la "base de datos" del proyecto
@@ -19,6 +19,8 @@ export async function crearBackupZip(): Promise<Buffer> {
     archivos["store.json"] = new TextEncoder().encode('{"clientes":[]}');
   }
   await agregarCarpeta(archivos, UPLOADS_DIR, "uploads");
+  // Filas del Detalle SIRE (viven fuera de store.json, un archivo por empresa y mes).
+  await agregarCarpeta(archivos, SIRE_DIR, "sire-detalle");
   await agregarCarpeta(archivos, BACKUPS_DIR, "backups");
   // Registro de accesos (evidencia): se respalda, pero restaurar NO lo pisa.
   await agregarCarpeta(archivos, path.join(DATA_DIR, "accesos"), "accesos");
@@ -117,6 +119,18 @@ async function restaurarBackupSinBloqueo(buf: Buffer, nombre: string): Promise<R
   // Restaurar el store.
   await fs.mkdir(DATA_DIR, { recursive: true });
   await fs.writeFile(STORE_PATH, JSON.stringify(parsed, null, 2), "utf-8");
+
+  // Restaurar las filas del Detalle SIRE (si el ZIP las trae; un respaldo antiguo las lleva dentro de store.json).
+  if (zipEntries) {
+    for (const [k, data] of Object.entries(zipEntries)) {
+      if (!k.startsWith("sire-detalle/") || k.endsWith("/") || !k.endsWith(".json")) continue;
+      const destino = path.join(SIRE_DIR, k.slice("sire-detalle/".length));
+      if (!path.resolve(destino).startsWith(path.resolve(SIRE_DIR))) continue; // zip-slip
+      await fs.mkdir(path.dirname(destino), { recursive: true });
+      await fs.writeFile(destino, Buffer.from(data));
+      archivosRestaurados++;
+    }
+  }
 
   // Restaurar uploads (solo si vino el ZIP completo).
   if (zipEntries) {

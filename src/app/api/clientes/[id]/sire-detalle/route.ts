@@ -49,7 +49,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   // mismo Excel. Nunca se mezclan con el detalle (no cuentan en conciliaciones). ----
   if (body.soloNoIncluidos === true) {
     const guardado = cliente.sireDetalle?.[`${tipo}-${periodo}`]?.noIncluidos;
-    if (guardado && guardado.v === VERSION_NO_INCLUIDOS && !body.diagnostico && !refrescar) return NextResponse.json({ periodo, noIncluidos: guardado, desdeCache: true });
+    // Las filas guardadas viven en un archivo aparte y no viajan solas al copiar el bloque: se piden con `.filas`.
+    if (guardado && guardado.v === VERSION_NO_INCLUIDOS && !body.diagnostico && !refrescar) return NextResponse.json({ periodo, noIncluidos: { ...guardado, filas: guardado.filas ?? [] }, desdeCache: true });
     try {
       const r = await consultarNoIncluidosSire({
         ruc: cliente.ruc, periodo, solUser,
@@ -80,7 +81,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const cache = cliente.sireDetalle?.[`${tipo}-${periodo}`];
   const estado = cache ? estadoDetalle(periodo, cache.at) : null;
   const delCache = () => {
-    const bloque = { columnas: cache!.columnas, filas: cache!.filas, comprobantes: cache!.comprobantes, informados: cache!.informados, noIncluidos: cache!.noIncluidos?.v === VERSION_NO_INCLUIDOS ? cache!.noIncluidos : undefined };
+    const bloque = { columnas: cache!.columnas, filas: cache!.filas, comprobantes: cache!.comprobantes, informados: cache!.informados, noIncluidos: cache!.noIncluidos?.v === VERSION_NO_INCLUIDOS ? { ...cache!.noIncluidos, filas: cache!.noIncluidos.filas ?? [] } : undefined };
     return {
       periodo,
       ventas: tipo === "ventas" ? bloque : undefined,

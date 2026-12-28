@@ -246,11 +246,14 @@ export interface Cliente {
    *  para no reconsultar SUNAT y reducir el 429. */
   sireDetalle?: Record<string, {
     columnas: string[]; filas: string[][]; comprobantes: number; at: string;
+    /** Las filas están en `DATA_DIR/sire-detalle/<empresa>/<clave>.json` (store.json guarda solo esta ficha y `nFilas`).
+     *  `filas` se lee del archivo al usarla y NO viaja al copiar o enviar el bloque: pedirla con `bloque.filas`. */
+    enArchivo?: boolean; nFilas?: number;
     /** Comprobantes que SUNAT informó en el ticket de la propuesta (si lo informó). */
     informados?: number;
     /** Comprobantes que SUNAT dejó FUERA de la propuesta (ventas: "no incluidos", p. ej. rechazados;
      *  compras: "excluidos"). Van aparte: no cuentan en conciliaciones ni proyecciones. */
-    noIncluidos?: { columnas: string[]; filas: string[][]; comprobantes: number; at: string; nota?: string; /** versión de la consulta que lo obtuvo */ v?: number };
+    noIncluidos?: { columnas: string[]; filas: string[][]; comprobantes: number; at: string; nota?: string; /** versión de la consulta que lo obtuvo */ v?: number; nFilas?: number };
   }>;
   /** Caché de PDFs descargados del buzón, por codMensaje (para no re-bajarlos). */
   buzonAdjuntos?: Record<string, AdjuntoCache>;

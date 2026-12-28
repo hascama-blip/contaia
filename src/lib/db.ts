@@ -1,4 +1,4 @@
-import { promises as fs } from "fs";
+import { promises as fs, readFileSync } from "fs";
 import path from "path";
 import crypto from "crypto";
 import { AsyncLocalStorage } from "async_hooks";
@@ -48,6 +48,8 @@ export const DATA_DIR = process.env.DATA_DIR
 export const STORE_PATH = path.join(DATA_DIR, "store.json");
 export const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
 export const BACKUPS_DIR = path.join(DATA_DIR, "backups");
+/** Filas del Detalle SIRE, FUERA de store.json: un archivo por empresa y mes (ver «Detalle SIRE en archivos»). */
+export const SIRE_DIR = path.join(DATA_DIR, "sire-detalle");
 
 interface Store {
   clientes: Cliente[];
@@ -121,6 +123,7 @@ async function readStore(): Promise<Store> {
   try {
     const raw = await fs.readFile(STORE_PATH, "utf-8");
     const store = JSON.parse(raw) as Store;
+    let porMigrar = false;
     if (!store.cuentasProveedor) store.cuentasProveedor = {};
     if (!store.rubrosProveedor) store.rubrosProveedor = {};
     if (!Array.isArray(store.users)) store.users = [];
@@ -144,8 +147,10 @@ async function readStore(): Promise<Store> {
       if (!Array.isArray(c.declaracionesAnuales)) c.declaracionesAnuales = [];
       if (!Array.isArray(c.deudas)) c.deudas = [];
       if (c.credSire === undefined) c.credSire = null;
+      if (c.sireDetalle && enlazarSire(c)) porMigrar = true;
     }
     descifrarSecretos(store);
+    if (porMigrar) { gSire.__radarSireDentro = true; programarMigracionSire(); }
     return store;
   } catch {
     return { clientes: [], users: [], cuentasProveedor: {}, rubrosProveedor: {}, acciones: [] };
@@ -1460,13 +1465,151 @@ function descifrarSecretos(store: Store): void {
 }
 
 /** Serializa el store cifrando los secretos (sin tocar el objeto en memoria). */
-function serializarStore(store: Store): string {
+// ---- Detalle SIRE en archivos (dic-2026) --------------------------------------------------------------------------
+// Causa de la lentitud medida en producción (store.json de 112 MB, 5 reinicios por memoria): CADA lectura del almacén
+// interpretaba también todas las filas del Detalle SIRE guardado (más de 150,000 comprobantes), y una pantalla lee el
+// almacén 3 o 4 veces. Ahora las filas viven en `DATA_DIR/sire-detalle/<empresa>/<tipo-periodo>.json` y store.json
+// guarda solo la ficha del bloque (columnas, cantidad, fecha, `enArchivo: true`, `nFilas`).
+//   · Para el resto del código NADA cambia: `cliente.sireDetalle[clave].filas` sigue funcionando. Es una propiedad
+//     «perezosa»: el archivo se lee la primera vez que alguien la usa. NO es enumerable: al enviar una empresa al
+//     navegador (JSON) o copiarla con `{ ...bloque }` las filas no viajan (hay que pedirlas con `bloque.filas`).
+//   · Un bloque SIN filas (mes sin movimiento) queda dentro de store.json como antes, sin archivo.
+//   · `writeStore` saca a su archivo todo bloque que traiga filas en memoria (así se migra solo lo antiguo y se guarda
+//     lo nuevo) y nunca toca el archivo de un bloque que no cambió.
+//   · Si el archivo falta, `filas` da `undefined` (los módulos lo tratan como «falta extraer»), nunca una lista vacía.
+type BloqueSire = NonNullable<Cliente["sireDetalle"]>[string];
+interface EstadoPerezoso { cargado: boolean; valor: string[][] | undefined; sucio: boolean }
+const gSire = globalThis as unknown as { __radarSireFilas?: WeakMap<object, EstadoPerezoso>; __radarSireNi?: WeakMap<object, object | undefined>; __radarSireMigra?: boolean; __radarSireIntentos?: number; __radarSireDentro?: boolean };
+const regFilas: WeakMap<object, EstadoPerezoso> = gSire.__radarSireFilas ?? (gSire.__radarSireFilas = new WeakMap());
+/** Para cada bloque enlazado: el objeto `noIncluidos` que tenía al leerlo (si cambia, hay que volver a escribir). */
+const regNi: WeakMap<object, object | undefined> = gSire.__radarSireNi ?? (gSire.__radarSireNi = new WeakMap());
+const nombreSeguro = (t: string) => String(t).replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 120) || "_";
+const rutaSire = (clienteId: string, clave: string) => path.join(SIRE_DIR, nombreSeguro(clienteId), `${nombreSeguro(clave)}.json`);
+
+function perezosa(obj: object, leer: () => string[][] | undefined) {
+  const est: EstadoPerezoso = { cargado: false, valor: undefined, sucio: false };
+  regFilas.set(obj, est);
+  Object.defineProperty(obj, "filas", {
+    configurable: true, enumerable: false,
+    get() { if (!est.cargado) { est.valor = leer(); est.cargado = true; } return est.valor; },
+    set(v: string[][]) { est.valor = v; est.cargado = true; est.sucio = true; },
+  });
+}
+
+/** Copia del store.json tal como estaba ANTES de sacar las filas (se hace una sola vez, justo antes de la primera escritura). */
+const COPIA_ANTES_SIRE = path.join(DATA_DIR, "store-antes-de-separar-sire.json");
+
+/** Enlaza los bloques de una empresa con sus archivos. Devuelve true si algún bloque aún trae las filas DENTRO del almacén. */
+function enlazarSire(c: Cliente): boolean {
+  let dentro = false;
+  for (const [clave, b] of Object.entries(c.sireDetalle ?? {})) {
+    if (!b || typeof b !== "object") continue;
+    const ni = b.noIncluidos;
+    if (!(b as any).enArchivo) { if ((Array.isArray(b.filas) && b.filas.length) || (Array.isArray(ni?.filas) && ni!.filas.length)) dentro = true; continue; }
+    let archivo: { filas?: string[][]; noIncluidos?: string[][] } | null | undefined; // undefined = aún sin leer · null = no se pudo leer
+    const abrir = () => {
+      if (archivo === undefined) {
+        try { archivo = JSON.parse(readFileSync(rutaSire(c.id, clave), "utf-8")); }
+        catch (e) { archivo = null; console.error(`[sire-detalle] No se pudo leer ${clave} de la empresa ${c.id}:`, e instanceof Error ? e.message : e); }
+      }
+      return archivo;
+    };
+    perezosa(b, () => { const a = abrir(); return a && Array.isArray(a.filas) ? a.filas : undefined; });
+    if (ni && typeof ni === "object") perezosa(ni, () => { const a = abrir(); return a ? (Array.isArray(a.noIncluidos) ? a.noIncluidos : []) : undefined; });
+    regNi.set(b, ni);
+  }
+  return dentro;
+}
+
+/** La ficha de un bloque (lo que va a store.json): todo menos las filas. */
+function fichaSire(b: BloqueSire, extra: Record<string, unknown>, ni: Record<string, unknown> | null): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(b)) if (k !== "filas" && k !== "noIncluidos" && k !== "enArchivo" && k !== "nFilas") out[k] = (b as any)[k];
+  Object.assign(out, extra);
+  const n = b.noIncluidos as Record<string, unknown> | undefined;
+  if (n && typeof n === "object") { const f: Record<string, unknown> = {}; for (const k of Object.keys(n)) if (k !== "filas" && k !== "nFilas") f[k] = n[k]; out.noIncluidos = { ...f, ...(ni ?? {}) }; }
+  return out;
+}
+
+/**
+ * Antes de guardar el almacén: escribe en su archivo las filas de cada bloque nuevo o cambiado y arma, por empresa, lo
+ * que va a store.json en lugar de `sireDetalle`. El archivo se escribe ANTES que store.json (si esto último falla,
+ * queda un archivo de más, nunca una ficha sin archivo).
+ */
+async function externalizarSire(store: Store): Promise<WeakMap<object, Record<string, unknown>>> {
+  const fichas = new WeakMap<object, Record<string, unknown>>();
+  for (const c of store.clientes ?? []) {
+    const sd = c.sireDetalle;
+    if (!sd || typeof sd !== "object") continue;
+    const salida: Record<string, unknown> = {};
+    for (const [clave, b] of Object.entries(sd)) {
+      if (!b || typeof b !== "object") { salida[clave] = b; continue; }
+      const marca = (b as any).enArchivo === true ? { enArchivo: true, nFilas: (b as any).nFilas } : {};
+      const niMarca = b.noIncluidos && (b.noIncluidos as any).nFilas != null ? { nFilas: (b.noIncluidos as any).nFilas } : null;
+      const eF = regFilas.get(b), ni = b.noIncluidos, eN = ni ? regFilas.get(ni) : undefined;
+      // Bloque leído de su archivo y sin cambios: solo la ficha (no se abre el archivo).
+      if (eF && !eF.sucio && regNi.get(b) === ni && (!ni || (eN && !eN.sucio))) { salida[clave] = fichaSire(b, marca, niMarca); continue; }
+      // Copia de un bloque enlazado que perdió sus filas (p. ej. `{ ...bloque }`): sigue apuntando al mismo archivo.
+      const tieneFilas = Object.getOwnPropertyDescriptor(b, "filas") !== undefined;
+      if (!tieneFilas && (b as any).enArchivo === true) { salida[clave] = fichaSire(b, marca, niMarca); continue; }
+      const filas = b.filas, niFilas = ni ? ni.filas : undefined;
+      // No se pudieron leer las filas (archivo perdido): se conserva la ficha tal cual, sin pisar nada.
+      if (!Array.isArray(filas)) { salida[clave] = fichaSire(b, marca, niMarca); continue; }
+      const nNi = Array.isArray(niFilas) ? niFilas : [];
+      const ruta = rutaSire(c.id, clave);
+      if (!filas.length && !nNi.length) {
+        // Sin movimiento: queda dentro del almacén, como siempre (una lista vacía es un dato válido).
+        salida[clave] = fichaSire(b, { filas: [] }, ni ? { filas: [] } : null);
+        await fs.rm(ruta, { force: true }).catch(() => {}); // si antes tuvo filas, su archivo ya no vale
+        continue;
+      }
+      await fs.mkdir(path.dirname(ruta), { recursive: true });
+      const tmp = `${ruta}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+      await fs.writeFile(tmp, JSON.stringify({ filas, noIncluidos: nNi }), "utf-8");
+      await fs.rename(tmp, ruta);
+      salida[clave] = fichaSire(b, { enArchivo: true, nFilas: filas.length }, ni ? { nFilas: nNi.length } : null);
+    }
+    fichas.set(sd, salida);
+  }
+  return fichas;
+}
+
+/** Borra los archivos del Detalle SIRE de una empresa (al eliminarla o al cambiarle el RUC). */
+async function borrarSireDe(clienteId: string): Promise<void> {
+  await fs.rm(path.join(SIRE_DIR, nombreSeguro(clienteId)), { recursive: true, force: true }).catch(() => {});
+}
+
+/**
+ * Migración automática, una vez: si el almacén aún trae filas del Detalle SIRE dentro (versión anterior o respaldo
+ * antiguo restaurado), se guarda una copia del archivo tal como está y se vuelve a escribir (eso las pasa a archivos).
+ */
+function programarMigracionSire() {
+  if (gSire.__radarSireMigra || (gSire.__radarSireIntentos ?? 0) >= 3) return;
+  gSire.__radarSireMigra = true;
+  gSire.__radarSireIntentos = (gSire.__radarSireIntentos ?? 0) + 1;
+  // Fuera del contexto de la transacción en curso: debe tomar su propio turno en el candado.
+  ctxStore.exit(() => {
+    setTimeout(() => {
+      void conBloqueoStore(async () => {
+        const antes = Date.now();
+        const store = await readStore();
+        await writeStore(store); // la copia del almacén anterior la hace writeStore (ver COPIA_ANTES_SIRE)
+        const peso = await fs.stat(STORE_PATH).then((x) => (x.size / 1048576).toFixed(1)).catch(() => "?");
+        console.log(`[sire-detalle] Filas del Detalle SIRE pasadas a archivos en ${Date.now() - antes} ms. store.json pesa ahora ${peso} MB (copia anterior: ${COPIA_ANTES_SIRE}).`);
+      }).catch((e) => { console.error("[sire-detalle] No se pudo migrar:", e instanceof Error ? e.message : e); }).finally(() => { gSire.__radarSireMigra = false; });
+    }, 50);
+  });
+}
+
+function serializarStore(store: Store, fichasSire?: WeakMap<object, Record<string, unknown>>): string {
+  // Sin sangría: la sangría era más de la mitad del archivo (y de lo que hay que leer en cada solicitud).
   return JSON.stringify(store, function (this: any, k: string, v: unknown) {
+    if (k === "sireDetalle" && v && typeof v === "object") return fichasSire?.get(v as object) ?? v;
     if (typeof v !== "string" || !v || esCifrado(v)) return v;
     if (k === "clientSecret" && this && typeof this === "object" && "clientId" in this) return cifrar(v);
     if (this === store.config && SECRETOS_CONFIG.has(k)) return cifrar(v);
     return v;
-  }, 2);
+  });
 }
 
 // ---- Transacciones sobre el store ---------------------------------------------
@@ -1499,7 +1642,13 @@ let writeCola: Promise<void> = Promise.resolve();
 async function writeStore(store: Store): Promise<void> {
   const tarea = writeCola.then(async () => {
     await ensureDirs();
-    const raw = serializarStore(store);
+    // El archivo en disco todavía trae las filas dentro (formato anterior): CUALQUIER escritura lo migra, así que la
+    // copia de seguridad se toma aquí, antes de pisarlo.
+    if (gSire.__radarSireDentro) {
+      gSire.__radarSireDentro = false;
+      try { await fs.access(COPIA_ANTES_SIRE); } catch { await fs.copyFile(STORE_PATH, COPIA_ANTES_SIRE).catch((e) => console.error("[sire-detalle] No se pudo guardar la copia previa:", e instanceof Error ? e.message : e)); }
+    }
+    const raw = serializarStore(store, await externalizarSire(store));
     // Escritura ATÓMICA: temporal + rename (evita dejar el JSON a medio escribir
     // si dos escrituras coinciden, lo que corrompía el store).
     const tmp = `${STORE_PATH}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
@@ -1731,6 +1880,7 @@ export async function updateCliente(
   return conBloqueoStore(async () => {
   const store = await readStore();
   const cliente = store.clientes.find((c) => c.id === id);
+  let cambioRuc = false;
   if (!cliente) return null;
   // Lista blanca: solo estos campos (antes se copiaba cualquier cosa del cuerpo).
   const { negocio, razonSocial, ruc, email, telefono } = patch as any;
@@ -1747,6 +1897,7 @@ export async function updateCliente(
     cliente.buzon = null;
     cliente.sireEstado = null;
     delete cliente.sireDetalle;
+    cambioRuc = true;
     delete cliente.buzonAdjuntos;
     cliente.deudasF36 = null;
     cliente.itf = null;
@@ -1757,6 +1908,7 @@ export async function updateCliente(
     if (/^(10|15)/.test(cliente.ruc) && (negocio === "con" || negocio === "sin")) cliente.negocio = negocio;
   }
   await writeStore(store);
+  if (cambioRuc) await borrarSireDe(cliente.id); // el Detalle SIRE guardado era del RUC anterior
   return cliente;
 });
 }
@@ -1768,6 +1920,7 @@ export async function deleteCliente(id: string): Promise<boolean> {
   store.clientes = store.clientes.filter((c) => c.id !== id);
   if (store.clientes.length === before) return false;
   await writeStore(store);
+  await borrarSireDe(id);
   return true;
 });
 }
