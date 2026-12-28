@@ -74,8 +74,22 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
   Resultado (mismo almacén de 128 MB): store.json 5.7 MB · lectura 1,034 → 35 ms · Clientes 3.1 s → 0.12 s · 25 personas a la
   vez sin caída. Probado: 16 comprobaciones sobre una copia de producción (las filas de los 121 bloques idénticas, el resto del
   almacén idéntico), 10 de rutas (Detalle SIRE, ZIP, ficha, proyección), 3 de respaldo y las 32 de ingresos/compras vs SIRE.
-  ⚠️ Pendiente si vuelve a hacer falta: leer el almacén UNA vez por solicitud (hoy 3–4) y sacar o limitar `visor.capturas`
-  (400 capturas = 4.7 de los 5.7 MB que quedan). ⚠️ Regla: nada pesado y creciente debe guardarse dentro de store.json.
+  Desplegado el 28-dic-2026: producción pasó de 112 MB a 10.6 MB (migración en 5 s).
+  **Capturas del Visor también fuera del almacén** (revisión pedida por el dueño: «¿hay más información a la que deba hacerse
+  lo mismo?»). Cada captura de la extensión (URL, texto y los `datos` crudos de la pantalla de SUNAT, hasta 391 KB) se
+  guardaba en `store.visor.capturas`, 200 por usuario (≈ 2.4 MB por usuario activo: el 82 % de lo que quedaba el 2-dic), y
+  **ninguna pantalla las lee** (se muestra la matriz, que se calcula al recibir la captura); además cada captura reescribía
+  todo el almacén. Ahora `addVisorCaptura` agrega una línea a `DATA_DIR/visor-capturas/<usuario>.jsonl` (`VISOR_DIR`; cola
+  por usuario, tope 4 MB / 200 capturas, `datos` de más de 256 KB no se guardan) y NO toca store.json; `listVisorCapturas` /
+  `clearVisorCapturas` leen y borran ese archivo; `moverCapturasVisor` migra solo lo que había (misma migración automática).
+  Resultado: copia del 2-dic 30 MB → 1.05 MB. Probado: 8 + 6 comprobaciones (migración, orden, ráfaga de 120, ruta real).
+  **Lo demás revisado y que NO hace falta mover** (medido en la copia del 2-dic, 104 empresas): buzón 421 KB (hasta 1,000
+  mensajes por empresa; `peligrosos` y `urgentes` repiten parte de `mensajes`), bitácora `acciones` 184 KB (tope 5,000 ≈ 2 MB),
+  `buzonAdjuntos` 104 KB (solo la ficha; el PDF va en uploads), SIRE resumen 41 KB, vigilancia 39 KB, ITF 20 KB, usuarios
+  18 KB, `alertas.enviadas` 16 KB (se poda por fecha), fichas del Detalle SIRE 54 KB. Para ver el reparto real en el servidor:
+  `sudo /opt/radar/deploy/peso-almacen.sh` (solo tamaños y cantidades, no muestra datos).
+  ⚠️ Pendiente si vuelve a hacer falta: leer el almacén UNA vez por solicitud (hoy 3–4), no repetir `peligrosos`/`urgentes`
+  en el buzón y pasar la bitácora a archivo. ⚠️ Regla: nada pesado y creciente debe guardarse dentro de store.json.
 - `src/lib/sunat.ts` — consulta RUC. Proveedores: decolecta (default, token), apisnet, oficial SOL, mock. `SUNAT_PROVIDER=auto`.
 - `src/lib/sire.ts` — SIRE (OAuth2). Ver detalle abajo.
 - `src/lib/buzon.ts` — buzón vía **Playwright** (scraping del portal SOL). Ver abajo.
