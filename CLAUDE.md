@@ -362,6 +362,12 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
   (`setPlaneamiento`); un mes sin datos sugiere el saldo que dejó el anterior. API `/api/proyeccion`
   (GET datos, POST guardar) y `/api/proyeccion/pdf` (informe A4, `proyeccionHtml.ts`), con
   `bloqueoModulo("proyeccion")`. (Antes fue la sección 7 de la ficha; se movió al utilitario.)
+  **El saldo a favor solo cubre el IGV, nunca la renta** (corrección del dueño, dic-2026; caso real: MYPE, pago a cuenta
+  S/ 41.86 y «(−) Saldo a favor de renta (41.86)» → renta a pagar 0). Antes había un dato «Saldo a favor de renta» (a mano,
+  o cargado solo de la casilla 303 del 621 declarado en el Agente Documentos de Kallpa, y `creditosDe621` lo arrastraba) que
+  se restaba del pago a cuenta. Se quitó de todo: `calcularPlaneamiento` da `rentaAPagar = pagoACuenta`
+  (`saldoFavorRentaAplicado` queda en 0), sin campo ni fila en la pantalla, el PDF, el borrador del PDT 621 (casilla 303) ni
+  los créditos de Kallpa. `EntradasPlan.saldoFavorRenta` se conserva solo porque hay periodos guardados; se ignora.
 - **Detalle SIRE — NO INCLUIDOS (rechazados) en el mismo Excel**: tras extraer el detalle, el panel hace una
   2.ª consulta (`soloNoIncluidos: true` en `/api/clientes/[id]/sire-detalle` → `consultarNoIncluidosSire` en
   `sire.ts`): ventas = "Propuesta / No incluidos" (comprobantes RECHAZADOS y otros que SUNAT dejó fuera);

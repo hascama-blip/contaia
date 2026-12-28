@@ -69,7 +69,6 @@ export function informeProyeccionHtml(p: Proyeccion, hoy: string): string {
   <div class="manual"><strong>Crédito a favor de la DJ mensual anterior (dato manual):</strong>
     ${sinIgv ? "no aplica para este régimen." : e.saldoFavorIgv > 0 ? `<strong>SÍ</strong> — saldo a favor de IGV de ${soles(e.saldoFavorIgv)} (casilla 145 del PDT 621).` : "<strong>NO</strong> tiene saldo a favor de IGV del mes anterior."}
     ${!sinIgv && (e.percepciones > 0 || e.retenciones > 0) ? ` Percepciones: ${soles(e.percepciones)} · Retenciones: ${soles(e.retenciones)}.` : ""}
-    ${e.saldoFavorRenta > 0 ? ` Saldo a favor de renta: ${soles(e.saldoFavorRenta)}.` : ""}
   </div>
 
   <h2>Cálculo de la proyección</h2>
@@ -93,7 +92,6 @@ export function informeProyeccionHtml(p: Proyeccion, hoy: string): string {
       ${e.regimen === "mype" ? fila(`Ingresos acumulados del año (tope 300 UIT = ${soles(r.topeRmt)})`, r.ingresosAcumulados) : ""}
       <tr><td>Tasa aplicada</td><td class="num" style="white-space:normal">${esc(r.baseTasa || "—")}</td></tr>
       ${fila(e.regimen === "rus" ? "Cuota mensual" : "Pago a cuenta", r.pagoACuenta, "f")}
-      ${fila("(−) Saldo a favor de renta", -r.saldoFavorRentaAplicado)}
       ${fila("Renta a pagar", r.rentaAPagar, "t")}
     </tbody></table>
     <h3 style="margin-top:12px">Fuentes de la información</h3><table><tbody>
