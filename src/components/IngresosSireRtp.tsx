@@ -11,6 +11,7 @@ interface Fila { estado: string; tipo: string; serie: string; numero: string; do
 interface Lista { total: number; filas: Fila[] }
 interface Mes { periodo: string; mes: string; sire: string; nota: string; origen: string; guardado: string; debePdf: number | null; haberPdf: number | null; netoPdf: number | null; difTotal: number | null; nContable: number; baseContable: number; nSire: number; baseSire: number; diferencia: number; ok: number; difMonto: number; numDistinto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFalta: number }
 interface Empresa {
+  libro: "ventas" | "compras"; otrosGrupos?: { grupo: string; n: number; importe: number }[];
   clave: string; empresa: string; ruc: string; clienteId: string | null; excel: string; sireMasAntiguo: string; archivos: string[]; sireSubido: number; sireGuardado: number; titulo: string; anio: number; cuentas: string[]; avisos: string[]; otros: number;
   resumen: { comprobantesContable: number; baseContable: number; comprobantesSire: number; baseSire: number; ok: number; difMonto: number; numDistinto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFaltaRegistrar: number; igvFaltaRegistrar: number; totalFaltaRegistrar: number; otros: number; baseOtros: number; lecturaCuadra: boolean; paginas: number };
   porMes: Mes[]; diferencias: Lista; soloContable: Lista; faltan: Lista; otroNumero?: Lista;
@@ -20,7 +21,7 @@ interface Resultado { archivos: number; avisos: string[]; empresas: Empresa[]; d
 const S = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString("es-PE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const N = (n: number) => n.toLocaleString("es-PE");
 const dmy = (f: string) => (/^\d{4}-\d{2}-\d{2}/.test(f) ? `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}` : f || "—");
-const TIPO: Record<string, string> = { "1": "Factura", "3": "Boleta", "7": "N. crédito", "8": "N. débito" };
+const TIPO: Record<string, string> = { "1": "Factura", "3": "Boleta", "7": "N. crédito", "8": "N. débito", "12": "Ticket", "14": "Recibo serv." };
 const MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Set", "Oct", "Nov", "Dic"];
 const per = (p: string) => (/^\d{6}$/.test(p) ? `${MESES[Number(p.slice(4)) - 1]} ${p.slice(0, 4)}` : "—");
 const DIA = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
@@ -43,8 +44,8 @@ function Tabla({ lista, modo }: { lista: Lista; modo: "faltan" | "contable" | "d
             <tr>
               <th className="px-2 py-1.5 text-left">{modo === "otro" ? "Comprobante en el SIRE" : "Comprobante"}</th>
               {modo === "otro" && <th className="px-2 py-1.5 text-left">En contabilidad figura como</th>}
-              {modo !== "faltan" && <><th className="px-2 py-1.5 text-left" title="Sub.-Comp. del sistema contable">Asiento</th><th className="px-2 py-1.5 text-left">Fecha contable</th><th className="px-2 py-1.5 text-right">Valor venta contable</th></>}
-              {modo !== "contable" && <><th className="px-2 py-1.5 text-left">SIRE</th><th className="px-2 py-1.5 text-left">Cliente</th><th className="px-2 py-1.5 text-right">Valor venta SIRE</th></>}
+              {modo !== "faltan" && <><th className="px-2 py-1.5 text-left" title="Sub.-Comp. del sistema contable">Asiento</th><th className="px-2 py-1.5 text-left">Fecha contable</th><th className="px-2 py-1.5 text-right">Valor contable (sin IGV)</th></>}
+              {modo !== "contable" && <><th className="px-2 py-1.5 text-left">SIRE</th><th className="px-2 py-1.5 text-left">Cliente / proveedor</th><th className="px-2 py-1.5 text-right">Valor SIRE (sin IGV)</th></>}
               {modo === "faltan" && <><th className="px-2 py-1.5 text-right">IGV</th><th className="px-2 py-1.5 text-right">Total</th></>}
               {modo === "dif" && <th className="px-2 py-1.5 text-right">Diferencia</th>}
               <th className="px-2 py-1.5 text-left">Observación</th>
@@ -109,6 +110,7 @@ export default function IngresosSireRtp() {
   }
 
   const e = res?.empresas?.[sel];
+  const compras = e?.libro === "compras";
   const mesesSin = e ? e.porMes.filter((m) => m.sire !== "ok" && m.sire !== "sin-movimiento") : [];
   const pesoMb = archivos.reduce((a, f) => a + f.size, 0) / 1024 / 1024;
 
@@ -116,13 +118,14 @@ export default function IngresosSireRtp() {
     <div className="card space-y-4 p-5">
       <div className="flex flex-wrap items-start gap-3">
         <div className="mr-auto min-w-[16rem] flex-1">
-          <h2 className="font-semibold text-slate-800">Ingresos contables (cuenta 70) vs Detalle SIRE</h2>
+          <h2 className="font-semibold text-slate-800">Ventas y compras contables (reporte por cuentas) vs Detalle SIRE</h2>
           <p className="mt-1 text-xs text-slate-500">
-            Sube el reporte <strong>«Movimientos acumulado por cuentas»</strong> de la cuenta 70 · Ventas que imprime el sistema contable (PDF, aunque tenga más de mil hojas, o su Excel).
+            Sube el reporte <strong>«Movimientos acumulado por cuentas»</strong> que imprime el sistema contable (PDF, aunque tenga más de mil hojas, o su Excel):
+            el de la <strong>cuenta 70 · Ventas</strong> y/o el de las <strong>cuentas de compras y gastos</strong> (92, 94, 95, 97…). Se reconoce solo cuál es cuál.
             Puedes subir <strong>varios archivos a la vez o un ZIP con todo</strong>, de una o varias empresas: cada uno se reconoce por el nombre de la empresa que trae.
-            Cada comprobante se busca en el <strong>Detalle SIRE de ventas de todos los meses</strong> del reporte: el que ya extrajiste en{" "}
+            Cada comprobante se busca por <strong>factura, fecha y monto</strong> en el <strong>Detalle SIRE de todos los meses</strong> del reporte (ventas o compras): el que ya extrajiste en{" "}
             <a href="/herramientas/detalle-sire" target="_blank" rel="noopener" className="font-semibold text-brand-600 hover:underline">Detalle SIRE</a>{" "}
-            (usa «Rango de meses») o los Excel del SIRE que subas en el mismo envío. Se compara el <strong>valor de venta sin IGV</strong> y el informe termina con los comprobantes que <strong>faltan registrar</strong>.
+            (usa «Rango de meses») o los Excel del SIRE que subas en el mismo envío. Se compara el <strong>valor sin IGV</strong> y el informe termina con los comprobantes que <strong>faltan registrar</strong>.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -161,7 +164,7 @@ export default function IngresosSireRtp() {
                     const sin = x.porMes.filter((m) => m.sire !== "ok" && m.sire !== "sin-movimiento").length;
                     return (
                       <tr key={x.clave} className={`cursor-pointer ${i === sel ? "bg-brand-50" : "hover:bg-slate-50"}`} onClick={() => setSel(i)}>
-                        <td className="px-2 py-1.5 font-medium text-slate-800">{x.empresa}{x.ruc && <span className="ml-1 font-normal text-slate-400">{x.ruc}</span>}</td>
+                        <td className="px-2 py-1.5 font-medium text-slate-800"><span className={`mr-2 rounded px-1.5 py-0.5 text-[10px] font-bold ${x.libro === "compras" ? "bg-indigo-100 text-indigo-800" : "bg-sky-100 text-sky-800"}`}>{x.libro === "compras" ? "COMPRAS" : "VENTAS"}</span>{x.empresa}{x.ruc && <span className="ml-1 font-normal text-slate-400">{x.ruc}</span>}</td>
                         <td className="px-2 py-1.5 text-right tabular-nums">{N(x.resumen.comprobantesContable)}</td><td className="px-2 py-1.5 text-right tabular-nums">{N(x.resumen.comprobantesSire)}</td>
                         <td className="px-2 py-1.5 text-right tabular-nums text-emerald-700">{N(x.resumen.ok)}</td><td className="px-2 py-1.5 text-right tabular-nums">{N(x.resumen.difMonto)}</td><td className="px-2 py-1.5 text-right tabular-nums">{N(x.resumen.soloContable)}</td>
                         <td className={`px-2 py-1.5 text-right font-semibold tabular-nums ${x.resumen.faltaRegistrar ? "text-red-700" : "text-slate-400"}`}>{N(x.resumen.faltaRegistrar)}</td>
@@ -180,11 +183,11 @@ export default function IngresosSireRtp() {
             <div className="space-y-4">
               <div>
                 <div className="flex flex-wrap items-center gap-3">
-                  <h3 className="text-base font-semibold text-slate-800">{e.empresa}{e.ruc && <span className="ml-2 text-sm font-normal text-slate-400">RUC {e.ruc}</span>}</h3>
+                  <h3 className="text-base font-semibold text-slate-800"><span className={`mr-2 rounded px-2 py-0.5 align-middle text-[11px] font-bold ${compras ? "bg-indigo-100 text-indigo-800" : "bg-sky-100 text-sky-800"}`}>{compras ? "COMPRAS Y GASTOS" : "VENTAS"}</span>{e.empresa}{e.ruc && <span className="ml-2 text-sm font-normal text-slate-400">RUC {e.ruc}</span>}</h3>
                   <button className="btn-ghost px-3 py-1 text-xs" onClick={() => descargarEmpresa(e)}>⬇ Excel de esta empresa</button>
                 </div>
                 <p className="text-xs text-slate-500">
-                  {e.titulo || `Año ${e.anio}`}{e.resumen.paginas ? ` · ${N(e.resumen.paginas)} página(s)` : ""} · cuenta {e.cuentas.join(", ") || "70"} ·{" "}
+                  {e.titulo || `Año ${e.anio}`}{e.resumen.paginas ? ` · ${N(e.resumen.paginas)} página(s)` : ""} · cuenta(s) {e.cuentas.join(", ") || "70"} ·{" "}
                   <span className={e.resumen.lecturaCuadra ? "font-semibold text-emerald-700" : "font-semibold text-red-700"}>{e.resumen.lecturaCuadra ? "lectura comprobada con los «Total del Mes» del reporte" : "la lectura NO coincide con todos los totales del reporte (ver avisos)"}</span>
                   {" · SIRE: "}{e.sireGuardado} mes(es) de Detalle SIRE{e.sireSubido ? ` y ${e.sireSubido} subido(s)` : ""}
                   {!e.clienteId && <span className="font-semibold text-amber-700"> · no se halló en Clientes con ese nombre</span>}
@@ -210,11 +213,11 @@ export default function IngresosSireRtp() {
               {e.avisos.length > 0 && <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800"><ul className="list-disc pl-4">{e.avisos.map((a) => <li key={a}>{a}</li>)}</ul></div>}
               <p className="text-xs text-slate-500">
                 Este análisis <strong>no consulta SUNAT</strong>: usa el Detalle SIRE guardado en la fecha que indica cada mes (columna «SIRE guardado el»). Para actualizar un mes ya guardado,{" "}
-                {e.clienteId ? <a className="font-semibold text-brand-600 hover:underline" target="_blank" rel="noopener" href={`/herramientas/detalle-sire?cliente=${e.clienteId}&tab=ventas`}>ábrelo en Detalle SIRE</a> : "ábrelo en Detalle SIRE"}, marca <strong>«Refrescar»</strong>, extrae (también sirve con «Rango de meses») y pulsa «Volver a analizar».
+                {e.clienteId ? <a className="font-semibold text-brand-600 hover:underline" target="_blank" rel="noopener" href={`/herramientas/detalle-sire?cliente=${e.clienteId}&tab=${e.libro}`}>ábrelo en Detalle SIRE</a> : "ábrelo en Detalle SIRE"}, marca <strong>«Refrescar»</strong>, extrae (también sirve con «Rango de meses») y pulsa «Volver a analizar».
               </p>
               {mesesSin.length > 0 && e.clienteId && (
                 <p className="text-xs text-slate-600">
-                  Para completar: <a className="font-semibold text-brand-600 hover:underline" target="_blank" rel="noopener" href={`/herramientas/detalle-sire?cliente=${e.clienteId}&tab=ventas&periodo=${mesesSin[0].periodo}`}>extrae en Detalle SIRE (ventas) los meses que faltan →</a> y pulsa «Volver a analizar».
+                  Para completar: <a className="font-semibold text-brand-600 hover:underline" target="_blank" rel="noopener" href={`/herramientas/detalle-sire?cliente=${e.clienteId}&tab=${e.libro}&periodo=${mesesSin[0].periodo}`}>extrae en Detalle SIRE ({e.libro}) los meses que faltan →</a> y pulsa «Volver a analizar».
                 </p>
               )}
 
@@ -225,7 +228,7 @@ export default function IngresosSireRtp() {
                       <th className="px-2 py-1.5 text-left">Mes</th><th className="px-2 py-1.5 text-right">Comprob. contab.</th>
                       <th className="px-2 py-1.5 text-right" title="«Total del Mes» que imprime el reporte del sistema contable">Debe (reporte)</th><th className="px-2 py-1.5 text-right">Haber (reporte)</th>
                       <th className="px-2 py-1.5 text-right" title="Haber − Debe del «Total del Mes» del reporte">Total sistema contable</th>
-                      <th className="px-2 py-1.5 text-right">Comprob. SIRE</th><th className="px-2 py-1.5 text-right">Total SIRE (valor venta)</th><th className="px-2 py-1.5 text-right">Diferencia</th>
+                      <th className="px-2 py-1.5 text-right">Comprob. SIRE</th><th className="px-2 py-1.5 text-right">Total SIRE (sin IGV)</th><th className="px-2 py-1.5 text-right">Diferencia</th>
                       <th className="px-2 py-1.5 text-right">Concil.</th><th className="px-2 py-1.5 text-right">Dif.</th><th className="px-2 py-1.5 text-right">Solo contab.</th><th className="px-2 py-1.5 text-right">Faltan registrar</th>
                       <th className="px-2 py-1.5 text-left">SIRE del mes</th><th className="px-2 py-1.5 text-left">SIRE guardado el</th>
                     </tr>
@@ -271,7 +274,11 @@ export default function IngresosSireRtp() {
                   </tbody>
                 </table>
               </div>
-              <p className="text-[11px] text-slate-500">«Total sistema contable» es el <strong>Total del Mes</strong> que imprime el reporte (Haber − Debe); «Total SIRE» es el valor de venta (sin IGV) de los comprobantes del SIRE de ese mes. Para el cruce solo se usan las columnas Documento, fecha del documento, Debe y Haber del reporte.</p>
+              <p className="text-[11px] text-slate-500">
+                {compras
+                  ? <>«Total sistema contable» es el <strong>Total del Mes</strong> que imprime el reporte (Debe − Haber) e incluye recibos por honorarios, vouchers de banco y ajustes, que no van en el SIRE; por eso la «Diferencia» compara solo los comprobantes (facturas, boletas, recibos de servicios y notas) con el SIRE. El cruce es por factura, fecha y monto.</>
+                  : <>«Total sistema contable» es el <strong>Total del Mes</strong> que imprime el reporte (Haber − Debe); «Total SIRE» es el valor de venta (sin IGV) de los comprobantes del SIRE de ese mes. Para el cruce solo se usan las columnas Documento, fecha del documento, Debe y Haber del reporte.</>}
+              </p>
 
               {e.diferencias.total > 0 && <div><h4 className="mb-1 text-sm font-semibold text-amber-700">Con diferencia de monto ({N(e.diferencias.total)})</h4><Tabla lista={e.diferencias} modo="dif" /></div>}
               {(e.otroNumero?.total ?? 0) > 0 && <div className="rounded-lg border border-violet-200 bg-violet-50/40 p-3">
@@ -280,7 +287,12 @@ export default function IngresosSireRtp() {
                 <Tabla lista={e.otroNumero!} modo="otro" />
               </div>}
               {e.soloContable.total > 0 && <div><h4 className="mb-1 text-sm font-semibold text-blue-700">Solo en contabilidad, no están en el SIRE ({N(e.soloContable.total)})</h4><Tabla lista={e.soloContable} modo="contable" /></div>}
-              {e.otros > 0 && <p className="text-xs text-slate-500">{N(e.otros)} movimiento(s) de la cuenta no son comprobantes de venta (ajustes u otros): están en la hoja «Otros movimientos» del Excel.</p>}
+              {e.otros > 0 && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs text-slate-600">
+                  <p>{N(e.otros)} movimiento(s) {compras ? "no son comprobantes del Registro de Compras y no se cruzan" : "de la cuenta no son comprobantes de venta (ajustes u otros)"}: están en la hoja «Otros movimientos» del Excel.</p>
+                  {(e.otrosGrupos?.length ?? 0) > 0 && <ul className="mt-1 list-disc pl-4">{e.otrosGrupos!.map((g) => <li key={g.grupo}>{g.grupo}: <strong>{N(g.n)}</strong> · S/ {S(g.importe)}</li>)}</ul>}
+                </div>
+              )}
 
               {/* Al final: lo que falta registrar en contabilidad */}
               <div className={`rounded-lg border p-3 ${e.faltan.total ? "border-red-200 bg-red-50/40" : "border-emerald-200 bg-emerald-50/50"}`}>
@@ -289,8 +301,8 @@ export default function IngresosSireRtp() {
                 </h4>
                 <p className="mb-2 text-xs text-slate-600">
                   {e.faltan.total
-                    ? <>Están en el SIRE y no en la cuenta 70 del reporte: valor de venta S/ {S(e.resumen.baseFaltaRegistrar)} · IGV S/ {S(e.resumen.igvFaltaRegistrar)} · total S/ {S(e.resumen.totalFaltaRegistrar)}.</>
-                    : mesesSin.length ? "Todo lo del SIRE disponible está en contabilidad, pero faltan meses del SIRE por revisar." : "Todo lo que figura en el SIRE de esos meses está en la cuenta 70."}
+                    ? <>Están en el SIRE y no en {compras ? "las cuentas de gasto del reporte (una compra llevada a un activo o a existencias no aparece en este reporte)" : "la cuenta 70 del reporte"}: valor sin IGV S/ {S(e.resumen.baseFaltaRegistrar)} · IGV S/ {S(e.resumen.igvFaltaRegistrar)} · total S/ {S(e.resumen.totalFaltaRegistrar)}.</>
+                    : mesesSin.length ? "Todo lo del SIRE disponible está en contabilidad, pero faltan meses del SIRE por revisar." : compras ? "Todo lo que figura en el SIRE de esos meses está en las cuentas del reporte." : "Todo lo que figura en el SIRE de esos meses está en la cuenta 70."}
                 </p>
                 <Tabla lista={e.faltan} modo="faltan" />
               </div>

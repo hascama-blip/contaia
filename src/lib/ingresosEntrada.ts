@@ -11,14 +11,30 @@
 // Luego cada empresa se cruza con SU Detalle SIRE: el subido en este envío y, para los meses que falten, el
 // guardado en el módulo Detalle SIRE del cliente con la misma razón social.
 
-import { leerMovimientosCuenta, leerMovimientosMatriz, leerMovimientosPalabras, type LecturaMovimientos } from "./ingresosPdf";
+import { esCuentaVentas, leerMovimientosCuenta, leerMovimientosMatriz, leerMovimientosPalabras, type LecturaMovimientos, type LibroCuenta } from "./ingresosPdf";
 import { sireDesdeDetalle, type SireLeido } from "./conciliacionSire";
 import { paginasBBox, textoLayoutPdfGrande } from "./pdfLayout";
 import { cargarLibro, matrizDeHoja } from "./xlsxIO";
 import { descomprimirSeguro } from "./zip";
 
 export interface ArchivoEntrada { nombre: string; data: Buffer }
-export interface ContableLeido extends LecturaMovimientos { archivo: string }
+export interface ContableLeido extends LecturaMovimientos { archivo: string; libro: LibroCuenta }
+
+/**
+ * Un mismo reporte «Movimientos acumulado por cuentas» sirve para los dos cruces: la cuenta 70 es VENTAS y las cuentas de
+ * gasto o costo (92, 94, 95, 97, 6x…) son COMPRAS. Si un archivo trae las dos cosas, se parte en dos lecturas.
+ */
+function porLibro(l: LecturaMovimientos, archivo: string, empresa: string): ContableLeido[] {
+  const esV = (c: string) => !c || esCuentaVentas(c); // sin fila «CUENTA:» se asume la 70, como antes
+  const out: ContableLeido[] = [];
+  for (const libro of ["ventas", "compras"] as LibroCuenta[]) {
+    const mia = (c: string) => (libro === "ventas" ? esV(c) : !esV(c));
+    const movimientos = l.movimientos.filter((m) => mia(m.cuenta));
+    if (!movimientos.length) continue;
+    out.push({ ...l, empresa, archivo, libro, movimientos, cuentas: l.cuentas.filter((c) => mia(c.cuenta)), totales: l.totales.filter((t) => mia(t.cuenta)) });
+  }
+  return out;
+}
 export interface SireSubido extends SireLeido { archivo: string }
 export interface EntradasIngresos { contables: ContableLeido[]; sires: SireSubido[]; avisos: string[]; archivos: number }
 
@@ -52,7 +68,6 @@ export async function leerEntradasIngresos(subidos: ArchivoEntrada[]): Promise<E
   const sire = (rows: unknown[][], nombre: string) => {
     const r = sireDesdeDetalle({ columnas: (rows[0] ?? []) as string[], filas: rows.slice(1) as string[][] }, `sub:${n++}`, nombre);
     if (typeof r === "string") { if (!/sin comprobantes/.test(r)) avisos.push(r); return; }
-    if (r.libro !== "ventas") { avisos.push(`"${nombre}": es un SIRE de COMPRAS; aquí solo se usa el de ventas.`); return; }
     out.sires.push({ ...r, archivo: nombre });
   };
   for (const a of archivos) {
@@ -73,7 +88,7 @@ export async function leerEntradasIngresos(subidos: ArchivoEntrada[]): Promise<E
         }
         if (!l) continue;
         if (!l.movimientos.length) { avisos.push(`"${ruta}": no es un reporte de movimientos por cuenta (no se encontraron líneas con Documento y Debe/Haber).`); continue; }
-        out.contables.push({ ...l, empresa: l.empresa || nombre.replace(/\.[^.]+$/, ""), archivo: ruta });
+        out.contables.push(...porLibro(l, ruta, l.empresa || nombre.replace(/\.[^.]+$/, "")));
       } else if (/\.xls[xm]$/i.test(nombre)) {
         const wb = await cargarLibro(a.data);
         let algo = false;
@@ -85,14 +100,14 @@ export async function leerEntradasIngresos(subidos: ArchivoEntrada[]): Promise<E
           const etiqueta = wb.worksheets.length > 1 ? `${ruta} · ${ws.name}` : ruta;
           if (esSire(rows)) { const antes = out.sires.length; sire(rows, etiqueta); algo = algo || out.sires.length > antes; continue; }
           const l = leerMovimientosMatriz(rows);
-          if (l.movimientos.length) { out.contables.push({ ...l, empresa: l.empresa || nombre.replace(/\.[^.]+$/, ""), archivo: etiqueta }); algo = true; }
+          if (l.movimientos.length) { out.contables.push(...porLibro(l, etiqueta, l.empresa || nombre.replace(/\.[^.]+$/, ""))); algo = true; }
         }
-        if (!algo && !/00-RESUMEN/i.test(nombre)) avisos.push(`"${ruta}": no se reconoció (no es el reporte de la cuenta 70 ni un Detalle SIRE de ventas).`);
+        if (!algo && !/00-RESUMEN/i.test(nombre)) avisos.push(`"${ruta}": no se reconoció (no es el reporte de movimientos por cuentas ni un Detalle SIRE).`);
       } else if (/\.(txt|csv)$/i.test(nombre)) {
         const lineas = a.data.toString("utf8").replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim());
         const sep = lineas[0]?.includes("|") ? "|" : lineas[0]?.includes(";") ? ";" : lineas[0]?.includes("\t") ? "\t" : ",";
         const rows = lineas.map((l) => l.split(sep).map((c) => c.trim().replace(/^"|"$/g, "")));
-        if (esSire(rows)) sire(rows, ruta); else avisos.push(`"${ruta}": no es un SIRE de ventas.`);
+        if (esSire(rows)) sire(rows, ruta); else avisos.push(`"${ruta}": no es un archivo del SIRE.`);
       } else if (/\.xls$/i.test(nombre)) {
         avisos.push(`"${ruta}": es Excel antiguo (.xls). Ábrelo y guárdalo como .xlsx.`);
       } else {

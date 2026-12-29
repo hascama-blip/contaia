@@ -281,6 +281,39 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
     columna «Comprobante» de StarSoft) para ubicarlo; el asiento sale también en las demás listas y en el Excel (columnas
     al final + hoja «Con otro número»). Si el asiento repetido no tiene comprobante libre en el SIRE queda «solo en
     contabilidad» con la nota «Documento repetido…». Probado: 10 comprobaciones + las 51 anteriores + ruta 16.
+  · **El mismo reporte sirve para COMPRAS Y GASTOS** (29-dic-2026, pedido del dueño: «estos son los nuevos formatos para el
+    análisis de RTP de compras y ventas contra el SIRE… úsalo para las de compras o gastos, con factura, fecha y monto»;
+    archivos reales `BA COMPRAS/VENTAS NOVIEMBRE 2026 ACTUALIZADO.pdf` de BREVETES APURIMAC, ene–nov 2026). No es un módulo
+    nuevo: la sección pasó a llamarse «Ventas y compras contables (reporte por cuentas) vs Detalle SIRE» (misma ruta
+    `/api/analisis-compras/ingresos`, mismo componente). Quedó primero solo en la rama de trabajo; el dueño
+    lo aprobó («Pasar a main», 29-dic-2026).
+    – El reporte de gastos trae varias cuentas (92, 94, 95, 97) y una columna más, **«C. Cos.»** (centro de costo, entre
+      Fec. Doc. y Debe → `MovCuenta.ccosto`); el Anexo va alineado a la derecha de su columna. NO trae el RUC del proveedor.
+    – `porLibro` (`ingresosEntrada.ts`) parte cada lectura: cuenta 70 = **ventas**, las demás = **compras**
+      (`ContableLeido.libro`); `analizarIngresos` arma una conciliación por empresa Y libro (`ResultadoEmpresa.libro`) y toma
+      el SIRE subido o guardado de ese libro (`sireDetalle["compras-AAAAMM"]`). Se pueden subir los dos PDF juntos.
+    – `conciliarIngresos(lect, sire, "compras")`: importe = Debe − Haber (valor de compra sin IGV). Prefijos del Documento
+      (`PREFIJO_COMPRA`): FT factura · BV boleta · RC recibo de servicios (tipo 14) · CC/NC · ND · TK; "FTE0019654" =
+      E001-9654, "RCS5AA76622435" = S5AA-76622435, físico todo dígitos = serie de 3 ("BV0042504" = 004-2504). **No son
+      comprobantes del RCE y van aparte, agrupados** (`otrosGrupos`, `GRUPO_OTRO`): HO recibos por honorarios (el mismo
+      E001-79 se repite entre personas), VR/TR vouchers de banco (ITF, comisiones, alquileres) y los asientos sin documento.
+    – **Cruce por FACTURA + FECHA + MONTO**: como no hay RUC, el comprobante contable es documento + fecha del documento
+      (dos proveedores pueden tener el mismo F001-653) y en el SIRE cada proveedor es un comprobante distinto
+      (`candidatos`); entre los del SIRE con ese tipo, serie y número se elige: misma fecha y monto → mismo monto → misma
+      fecha → el único que queda (`directos`). Monto = valor sin IGV o, si el gasto se registró con el IGV, el total («El
+      gasto incluye el IGV»). Fecha distinta con el mismo monto concilia y lo avisa. Siguen valiendo «otro número»,
+      «sin SIRE del mes» y «falta registrar» (que aquí advierte: una compra llevada a un activo o a existencias no está en
+      este reporte). En compras la «Diferencia» del mes compara solo los comprobantes (el «Total del Mes» incluye
+      honorarios y bancos).
+    – Voucher de banco cuya glosa empieza con un comprobante ("FT F001-280 / …", `comprobanteEnGlosa`): si ese comprobante
+      NO está con su propio documento entra al cruce con la factura de la glosa (nota «Registrado desde el voucher de
+      banco…»); si ya está, va al grupo «…cita un comprobante que YA está registrado… revisar» (caso real: 26 vouchers por
+      S/ 1,102.20 con importes que no son los de la factura citada).
+    Caso real leído: compras = 790 movimientos, los 44 «Total del Mes» exactos, 261 comprobantes (186 FT, 48 RC, 27 BV),
+    225 honorarios (S/ 200,502.60), 295 vouchers de banco; ventas = 4,928 líneas, 4,927 comprobantes, 11 totales exactos.
+    Probado: 16 comprobaciones (PDF reales + SIRE de compras ARMADO con casos sembrados), 10 por la ruta, pantalla, y las 52
+    anteriores de ventas sin cambios. ⚠️ Falta la corrida con el Detalle SIRE de compras REAL: ahí se verá cómo calzan los
+    recibos de servicios (tipo 14) y si el gasto va con o sin IGV. El módulo «Registro de Compras (StarSoft) vs SIRE» sigue.
 - **Registro de Compras (StarSoft) vs Detalle SIRE de compras** (dic-2026, pedido del dueño; 4.ª sección del Análisis RTP:
   `ComprasSireRtp.tsx`, `POST /api/analisis-compras/compras-sire` con `bloqueoModulo("analisis-rtp")`; **no consulta SUNAT**).
   Entrada = el «REGISTRO DE COMPRAS» que StarSoft exporta a Excel, **una pestaña por MES** (ENE…NOV) de una empresa (caso
