@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
   const form = await req.formData().catch(() => null);
   if (!form) return NextResponse.json({ error: "No se recibieron los archivos (¿pesan más de 95 MB en total?). Súbelos por partes o en un ZIP." }, { status: 400 });
   const files = form.getAll("archivo").filter((f): f is File => f instanceof File && f.size > 0);
-  if (!files.length) return NextResponse.json({ error: "Sube el PDF del reporte de la cuenta 70 (o un ZIP con todo)." }, { status: 400 });
+  if (!files.length) return NextResponse.json({ error: "Sube el PDF del reporte de movimientos por cuentas (o un ZIP con todo)." }, { status: 400 });
   if (files.length > MAX_ARCHIVOS) return NextResponse.json({ error: `Máximo ${MAX_ARCHIVOS} archivos por vez: júntalos en un ZIP.` }, { status: 400 });
   if (files.reduce((a, f) => a + f.size, 0) > MAX_TOTAL) return NextResponse.json({ error: "Los archivos superan 95 MB en total. Súbelos por partes." }, { status: 400 });
 
@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
     for (const f of files) subidos.push({ nombre: f.name, data: Buffer.from(await f.arrayBuffer()) });
     const ent = await leerEntradasIngresos(subidos);
     if (!ent.contables.length) {
-      return NextResponse.json({ error: "No se encontró ningún reporte de movimientos de la cuenta 70 (PDF o Excel con las columnas Documento, Debe y Haber).", avisos: ent.avisos.slice(0, 30) }, { status: 422 });
+      return NextResponse.json({ error: "No se encontró ningún reporte «Movimientos acumulado por cuentas» (PDF o Excel con las columnas Documento, Debe y Haber).", avisos: ent.avisos.slice(0, 30) }, { status: 422 });
     }
     const clientes = await listClientes(studioId(user));
     const { empresas, avisos } = analizarIngresos(ent, clientes);
@@ -49,14 +49,14 @@ export async function POST(req: NextRequest) {
     const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     const nombres: Record<string, string> = {};
     const vistos = new Set<string>();
-    for (const e of empresas) { let n = `ingresos-vs-sire-${slug(e.empresa)}${e.conc.anio ? `-${e.conc.anio}` : ""}`; while (vistos.has(n)) n += "-2"; vistos.add(n); nombres[e.clave] = `${n}.xlsx`; }
+    for (const e of empresas) { let n = `${e.libro === "compras" ? "compras" : "ingresos"}-vs-sire-${slug(e.empresa)}${e.conc.anio ? `-${e.conc.anio}` : ""}`; while (vistos.has(n)) n += "-2"; vistos.add(n); nombres[e.clave] = `${n}.xlsx`; }
     let descarga: { nombre: string; tipo: string; b64: string };
     if (empresas.length === 1) {
       descarga = { nombre: nombres[empresas[0].clave], tipo: XLSX, b64: (await excelIngresos(empresas[0])).toString("base64") };
     } else {
       const z: Record<string, Uint8Array> = { "00-RESUMEN.xlsx": new Uint8Array(await excelResumenIngresos(empresas, avisos, nombres)) };
       for (const e of empresas) z[nombres[e.clave]] = new Uint8Array(await excelIngresos(e));
-      descarga = { nombre: `ingresos-vs-sire-${empresas.length}-empresas.zip`, tipo: "application/zip", b64: Buffer.from(zipSync(z, { level: 6 })).toString("base64") };
+      descarga = { nombre: `contabilidad-vs-sire-${empresas.length}-informes.zip`, tipo: "application/zip", b64: Buffer.from(zipSync(z, { level: 6 })).toString("base64") };
     }
 
     const recorte = (filas: FilaIngreso[], estado: FilaIngreso["estado"]) => { const l = filas.filter((f) => f.estado === estado); return { total: l.length, filas: l.slice(0, MAX_EN_PANTALLA) }; };
@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
       avisos: avisos.slice(0, 60),
       descarga,
       empresas: empresas.map((e) => ({
-        clave: e.clave, empresa: e.empresa, ruc: e.ruc, clienteId: e.clienteId ?? null, excel: nombres[e.clave], sireMasAntiguo: sireMasAntiguo(e.conc), archivos: e.archivos.slice(0, 20), sireSubido: e.sireSubido, sireGuardado: e.sireGuardado,
+        clave: e.clave, libro: e.libro, otrosGrupos: e.conc.otrosGrupos, empresa: e.empresa, ruc: e.ruc, clienteId: e.clienteId ?? null, excel: nombres[e.clave], sireMasAntiguo: sireMasAntiguo(e.conc), archivos: e.archivos.slice(0, 20), sireSubido: e.sireSubido, sireGuardado: e.sireGuardado,
         titulo: e.conc.titulo, anio: e.conc.anio, cuentas: e.conc.cuentas, resumen: e.conc.resumen, porMes: e.conc.porMes, avisos: e.conc.avisos.slice(0, 40),
         diferencias: recorte(e.conc.filas, "dif-monto"), soloContable: recorte(e.conc.filas, "solo-contable"), faltan: recorte(e.conc.filas, "falta-registrar"), otroNumero: recorte(e.conc.filas, "num-distinto"),
         otros: e.conc.otros.length,
