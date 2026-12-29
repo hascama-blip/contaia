@@ -573,7 +573,15 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[], lib
     if (!mejor) continue;
     const quedan = mejor.map((i) => d.partes[i]), sobran = d.partes.filter((_, i) => !mejor!.includes(i));
     const ref = quedan.map((x) => `${x.sub}-${x.comp}`).join(", ");
-    for (const x of sobran) docs.set(`dup|${k}|${x.sub}-${x.comp}`, { ...d, fecha: x.fecha, mes: x.mes, base: x.base, lineas: x.lineas, partes: [x], repetidoDe: ref });
+    for (const x of sobran) {
+      const kd = `dup|${k}|${x.sub}-${x.comp}`;
+      docs.set(kd, { ...d, fecha: x.fecha, mes: x.mes, base: x.base, lineas: x.lineas, partes: [x], repetidoDe: ref });
+      // El SIRE también puede traer ese comprobante DOS veces: una con su tipo y otra con tipo «00» (caso real San
+      // Cristóbal VIP abr-2026, boleta B001-22327 en los asientos 03-1101 y 03-1102). El asiento que sobra se
+      // empareja con esa segunda línea del SIRE si el importe es el mismo.
+      const alt = (sinTipo.get(`${d.serie}|${d.numero}`) ?? []).find((ks) => !usados.has(ks) && Math.abs(Math.abs(valorSire(enSire.get(ks)!.c)) - Math.abs(x.base)) <= TOLERANCIA_INGRESO);
+      if (alt) { usados.add(alt); sueltos.set(kd, alt); }
+    }
     d.partes = quedan; d.base = r2(quedan.reduce((a, x) => a + x.base, 0)); d.lineas = quedan.reduce((a, x) => a + x.lineas, 0);
   }
 
@@ -650,6 +658,7 @@ export function conciliarIngresos(lect: LecturaMovimientos, sire: SireMes[], lib
       if (compras && directos.has(k) && !d.porGlosa && d.fecha && s.c.fecha && !mismoDia(d.fecha, s.c.fecha)) notas.push(`Fecha del documento distinta: contabilidad ${d.fecha.slice(8, 10)}/${d.fecha.slice(5, 7)}/${d.fecha.slice(0, 4)} y SIRE ${s.c.fecha.slice(8, 10)}/${s.c.fecha.slice(5, 7)}/${s.c.fecha.slice(0, 4)}.`);
       if (base.estado === "num-distinto") notas.push(`Mismo importe y fecha cercana: en contabilidad figura como ${d.serie}-${d.numero}${base.asiento ? ` (asiento ${base.asiento})` : ""} y en el SIRE es ${s.c.serie}-${s.c.numero}. Posible número mal digitado.${d.repetidoDe ? ` El ${d.serie}-${d.numero} también está en el asiento ${d.repetidoDe}.` : ""}`);
       if (base.estado === "dif-monto") notas.push(Math.abs(Math.abs(d.base) - Math.abs(v)) <= TOLERANCIA_INGRESO ? "Mismo importe con signo contrario (revisar si es nota de crédito)." : `Contabilidad ${d.base.toFixed(2)} vs SIRE ${v.toFixed(2)}.`);
+      if (d.repetidoDe && porNumero) notas.push(`El ${d.serie}-${d.numero} está dos veces en contabilidad (asientos ${d.repetidoDe} y ${base.asiento}) y también dos veces en el SIRE: revisar si es un duplicado.`);
       if (rescatados.has(k)) notas.push(`Emparejado por serie, número e importe: en el reporte contable figura como «${d.documento || d.glosa}».`);
       else if (porNumero) notas.push(`En el SIRE figura con tipo de comprobante «${(s.c.tipoDoc || "0").padStart(2, "0")}»: se emparejó por serie y número.`);
       if (d.mes && perReg !== s.periodo) notas.push(`Registrado en ${MESES_ES[d.mes - 1] ?? d.mes} y en el SIRE de ${MESES_ES[Number(s.periodo.slice(4)) - 1] ?? s.periodo}.`);

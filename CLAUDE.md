@@ -287,6 +287,12 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
     columna «Comprobante» de StarSoft) para ubicarlo; el asiento sale también en las demás listas y en el Excel (columnas
     al final + hoja «Con otro número»). Si el asiento repetido no tiene comprobante libre en el SIRE queda «solo en
     contabilidad» con la nota «Documento repetido…». Probado: 10 comprobaciones + las 51 anteriores + ruta 16.
+  · **Comprobante DOS veces en contabilidad y DOS veces en el SIRE** (29-dic-2026; caso real San Cristóbal VIP abr-2026: la
+    boleta B001-22327 está en los asientos 03-1101 y 03-1102 y el SIRE la trae con tipo 03 y otra vez con tipo «00»; salía
+    a la vez «Documento repetido… solo en contabilidad» y «falta registrar»). Al separar el asiento que sobra
+    (`dup|…`), se empareja con la línea del SIRE sin tipo de la misma serie y número si el importe es el mismo: los dos
+    concilian, con la nota «está dos veces en contabilidad… y también dos veces en el SIRE: revisar si es un duplicado».
+    Si el SIRE la trae una sola vez sigue como «Documento repetido». Probado: 4 comprobaciones + las 38 anteriores.
   · **El mismo reporte sirve para COMPRAS Y GASTOS** (29-dic-2026, pedido del dueño: «estos son los nuevos formatos para el
     análisis de RTP de compras y ventas contra el SIRE… úsalo para las de compras o gastos, con factura, fecha y monto»;
     archivos reales `BA COMPRAS/VENTAS NOVIEMBRE 2026 ACTUALIZADO.pdf` de BREVETES APURIMAC, ene–nov 2026). No es un módulo
