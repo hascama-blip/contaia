@@ -4,6 +4,7 @@ import ExcelJS from "exceljs";
 import { PassThrough } from "stream";
 import { ETIQUETA_ESTADO, MESES_ES, nombreTipo, type ConciliacionIngresos, type FilaIngreso } from "./ingresosPdf";
 import type { ResultadoEmpresa } from "./ingresosAnalisis";
+import { desglosarDiferencias, recortarDesglose, type DesgloseMes } from "./ingresosDesglose";
 
 const AZUL = "FF102B4D";
 const dmy = (f: string) => (/^\d{4}-\d{2}-\d{2}/.test(f) ? `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}` : f);
@@ -28,6 +29,32 @@ function titulos(ws: WS, t: string[]) {
 const palabras = (compras: boolean) => (compras
   ? { valor: "Valor de compra", valorCorto: "Valor compra", otro: "proveedor", Otro: "Proveedor", titulo: "Compras y gastos contables (cuentas de gasto) vs Detalle SIRE de compras", cuenta: "las cuentas de gasto" }
   : { valor: "Valor de venta", valorCorto: "Valor venta", otro: "cliente", Otro: "Cliente", titulo: "Ingresos contables (cuenta 70) vs Detalle SIRE", cuenta: "la cuenta 70" });
+
+/**
+ * Desglose de la diferencia de cada mes, debajo del cuadro del Resumen (pedido del dueño: «desglósala e indica de dónde
+ * sale»). El importe que explica cada renglón va en la MISMA columna que la «Diferencia» del cuadro (F) y cada mes cierra
+ * con su suma, que es esa diferencia. Sirve para una hoja escrita por flujo o una hoja normal.
+ */
+export function escribirDesglose(ws: WS, desglose: DesgloseMes[], compras: boolean) {
+  const GRIS = "FFE7EBF3", CELESTE = "FFDCE6F1", ROJO = "FFB91C1C";
+  const F = (o: Partial<ExcelJS.Font> = {}): Partial<ExcelJS.Font> => ({ name: "Calibri", size: 11, ...o });
+  const fila = (v: (string | number | null)[], hecho?: (r: ExcelJS.Row) => void) => { const r = ws.addRow(v); for (const k of [4, 5, 6]) r.getCell(k).numFmt = NUM; r.getCell(7).alignment = { horizontal: "center" }; hecho?.(r); r.commit(); };
+  const pintar = (r: ExcelJS.Row, argb: string) => { for (let k = 1; k <= 8; k++) r.getCell(k).fill = { type: "pattern", pattern: "solid", fgColor: { argb } }; };
+  const con = desglose.filter((m) => m.items.length);
+  fila([]);
+  fila(["Desglose de la diferencia de cada mes: de dónde sale"], (r) => { r.font = F({ bold: true, size: 12 }); });
+  fila([`Diferencia = ${compras ? "comprobantes de contabilidad" : "total del mes en el sistema contable"} − SIRE (sin IGV). Importe positivo: contabilidad tiene más que el SIRE; negativo: el SIRE tiene más. Cada mes cierra con la suma, que es la diferencia del cuadro de arriba.`], (r) => { r.font = F({ italic: true, color: { argb: "FF64748B" } }); });
+  if (!con.length) { fila(["Ningún mes tiene diferencia que explicar."]); return; }
+  const sin = desglose.filter((m) => !m.items.length).map((m) => m.mes);
+  if (sin.length) fila([`Sin diferencia: ${sin.join(", ")}.`]);
+  for (const m of recortarDesglose(con, 500)) {
+    fila([]);
+    fila([`${m.mes} — diferencia del mes`, "", "", "", "", m.diferencia], (r) => { r.font = F({ bold: true }); pintar(r, CELESTE); });
+    fila(["De dónde sale", "Comprobante", "Fecha", "Valor contab.", "Valor SIRE", "Explica (S/)", "Asiento", "Detalle"], (r) => { r.font = F({ bold: true }); pintar(r, GRIS); for (const k of [4, 5, 6]) r.getCell(k).alignment = { horizontal: "right" }; });
+    for (const i of m.items) fila([i.concepto, i.comprobante || i.documento, dmy(i.fecha), i.contable, i.sire, i.importe, i.asiento, i.detalle], (r) => { if (Math.abs(i.importe) > 1) r.getCell(6).font = F({ color: { argb: ROJO } }); if (i.concepto.startsWith("Sin identificar")) r.font = F({ italic: true }); });
+    fila([`Suma del desglose de ${m.mes}`, "", "", "", "", m.suma, "", Math.abs(m.suma - m.diferencia) < 0.005 ? "= diferencia del mes" : "NO coincide con la diferencia del mes"], (r) => { r.font = F({ bold: true }); r.getCell(6).border = { top: { style: "thin" } }; });
+  }
+}
 
 function hojaFilas(wb: ExcelJS.stream.xlsx.WorkbookWriter, nombre: string, filas: FilaIngreso[], vacio: string, color?: string, compras = false) {
   const W = palabras(compras);
@@ -59,7 +86,7 @@ export async function excelIngresos(e: ResultadoEmpresa): Promise<Buffer> {
   const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: salida, useStyles: true, useSharedStrings: false });
 
   const ws = wb.addWorksheet("Resumen") as unknown as WS;
-  ws.columns = [{ width: 34 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 14 }, { width: 12 }, { width: 14 }, { width: 14 }, { width: 14 }, { width: 16 }, { width: 16 }, { width: 46 }, { width: 26 }, { width: 16 }, { width: 16 }, { width: 20 }, { width: 14 }];
+  ws.columns = [{ width: 48 }, { width: 28 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 14 }, { width: 12 }, { width: 14 }, { width: 14 }, { width: 14 }, { width: 16 }, { width: 16 }, { width: 46 }, { width: 26 }, { width: 16 }, { width: 16 }, { width: 20 }, { width: 14 }];
   const linea = (v: (string | number)[], estilo?: Partial<ExcelJS.Font>, numeros: number[] = []) => { const row = ws.addRow(v); if (estilo) row.font = estilo; for (const k of numeros) row.getCell(k).numFmt = NUM; row.commit(); };
   const ROJO = { bold: true, color: { argb: "FFB91C1C" } };
   linea([`${W.titulo} — ${e.empresa}`], { bold: true, size: 14 });
@@ -95,6 +122,7 @@ export async function excelIngresos(e: ResultadoEmpresa): Promise<Buffer> {
   const tot = ws.addRow(["TOTAL", T.nC, p2(T.bC), T.nS, p2(T.bS), p2(T.dif), T.ok, T.dm, T.sc, T.ss, T.fr, p2(T.bf), "", "", p2(T.debe), p2(T.haber), p2(T.neto), c.resumen.numDistinto]);
   for (const k of [3, 5, 6, 12, 15, 16, 17]) tot.getCell(k).numFmt = NUM;
   tot.font = { bold: true }; tot.commit();
+  escribirDesglose(ws, desglosarDiferencias(c), compras);
   if (c.avisos.length) { linea([]); linea(["Avisos"], { bold: true }); for (const a of c.avisos) linea([a]); }
   linea([]); linea(["Este análisis no consulta SUNAT: usa el Detalle SIRE guardado en la fecha que indica cada mes. Para actualizar un mes: Detalle SIRE → marcar «Refrescar» → Extraer, y volver a analizar."], { italic: true, color: { argb: "FF64748B" } });
   linea([`Archivos: ${e.archivos.join(" · ")}`.slice(0, 2000)]);

@@ -12,6 +12,8 @@ interface Lista { total: number; filas: Fila[] }
 interface Mes { periodo: string; mes: string; sire: string; nota: string; origen: string; guardado: string; debePdf: number | null; haberPdf: number | null; netoPdf: number | null; difTotal: number | null; nContable: number; baseContable: number; nSire: number; baseSire: number; diferencia: number; ok: number; difMonto: number; numDistinto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFalta: number }
 interface Empresa {
   libro: "ventas" | "compras"; otrosGrupos?: { grupo: string; n: number; importe: number }[];
+  /** De dónde sale la diferencia de cada mes (solo los meses con diferencia). */
+  desglose?: { periodo: string; mes: string; diferencia: number; suma: number; items: { concepto: string; comprobante: string; documento: string; asiento: string; fecha: string; contable: number | null; sire: number | null; importe: number; detalle: string }[] }[];
   clave: string; empresa: string; ruc: string; clienteId: string | null; excel: string; sireMasAntiguo: string; archivos: string[]; sireSubido: number; sireGuardado: number; titulo: string; anio: number; cuentas: string[]; avisos: string[]; otros: number;
   resumen: { comprobantesContable: number; baseContable: number; comprobantesSire: number; baseSire: number; ok: number; difMonto: number; numDistinto: number; soloContable: number; sinSire: number; faltaRegistrar: number; baseFaltaRegistrar: number; igvFaltaRegistrar: number; totalFaltaRegistrar: number; otros: number; baseOtros: number; lecturaCuadra: boolean; paginas: number };
   porMes: Mes[]; diferencias: Lista; soloContable: Lista; faltan: Lista; otroNumero?: Lista;
@@ -279,6 +281,35 @@ export default function IngresosSireRtp() {
                   ? <>«Total sistema contable» es el <strong>Total del Mes</strong> que imprime el reporte (Debe − Haber) e incluye recibos por honorarios, vouchers de banco y ajustes, que no van en el SIRE; por eso la «Diferencia» compara solo los comprobantes (facturas, boletas, recibos de servicios y notas) con el SIRE. El cruce es por factura, fecha y monto.</>
                   : <>«Total sistema contable» es el <strong>Total del Mes</strong> que imprime el reporte (Haber − Debe); «Total SIRE» es el valor de venta (sin IGV) de los comprobantes del SIRE de ese mes. Para el cruce solo se usan las columnas Documento, fecha del documento, Debe y Haber del reporte.</>}
               </p>
+
+              {(e.desglose?.length ?? 0) > 0 && (
+                <details className="rounded-lg border border-slate-200 bg-white">
+                  <summary className="cursor-pointer px-3 py-2 text-sm font-semibold text-slate-800">Desglose de la diferencia de cada mes: de dónde sale <span className="font-normal text-slate-500">({e.desglose!.length} mes(es) con diferencia)</span></summary>
+                  <div className="space-y-3 border-t border-slate-200 p-3">
+                    <p className="text-[11px] text-slate-500">Importe positivo: contabilidad tiene más que el SIRE; negativo: el SIRE tiene más. Cada mes cierra con la suma, que es la «Diferencia» del cuadro de arriba. También va en la hoja Resumen del Excel.</p>
+                    {e.desglose!.map((m) => (
+                      <div key={m.periodo} className="sin-barra overflow-auto rounded-lg border border-slate-200">
+                        <table className="min-w-full text-[12px]">
+                          <thead>
+                            <tr className="bg-sky-50 text-slate-800"><th colSpan={5} className="px-2 py-1.5 text-left font-semibold">{m.mes} — diferencia del mes</th><th className="px-2 py-1.5 text-right font-semibold tabular-nums">{S(m.diferencia)}</th><th colSpan={2} /></tr>
+                            <tr className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><th className="px-2 py-1 text-left">De dónde sale</th><th className="px-2 py-1 text-left">Comprobante</th><th className="px-2 py-1 text-left">Fecha</th><th className="px-2 py-1 text-right">Valor contab.</th><th className="px-2 py-1 text-right">Valor SIRE</th><th className="px-2 py-1 text-right">Explica (S/)</th><th className="px-2 py-1 text-left">Asiento</th><th className="px-2 py-1 text-left">Detalle</th></tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {m.items.map((i, k) => (
+                              <tr key={k}>
+                                <td className="min-w-[17rem] px-2 py-1 text-slate-700">{i.concepto}</td><td className="whitespace-nowrap px-2 py-1 font-medium text-slate-800">{i.comprobante || i.documento}</td><td className="whitespace-nowrap px-2 py-1 text-slate-600">{i.fecha ? dmy(i.fecha) : ""}</td>
+                                <td className="px-2 py-1 text-right tabular-nums">{i.contable == null ? "" : S(i.contable)}</td><td className="px-2 py-1 text-right tabular-nums">{i.sire == null ? "" : S(i.sire)}</td>
+                                <td className={`px-2 py-1 text-right font-semibold tabular-nums ${Math.abs(i.importe) > 1 ? "text-red-700" : "text-slate-800"}`}>{S(i.importe)}</td><td className="whitespace-nowrap px-2 py-1 text-slate-600">{i.asiento}</td><td className="px-2 py-1 text-slate-500">{i.detalle}</td>
+                              </tr>
+                            ))}
+                            <tr className="bg-slate-50 font-semibold"><td colSpan={5} className="px-2 py-1.5">Suma del desglose de {m.mes}</td><td className="px-2 py-1.5 text-right tabular-nums">{S(m.suma)}</td><td colSpan={2} className="px-2 py-1.5 text-[11px] font-normal text-slate-500">{Math.abs(m.suma - m.diferencia) < 0.005 ? "= diferencia del mes" : "no coincide con la diferencia del mes"}</td></tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
 
               {e.diferencias.total > 0 && <div><h4 className="mb-1 text-sm font-semibold text-amber-700">Con diferencia de monto ({N(e.diferencias.total)})</h4><Tabla lista={e.diferencias} modo="dif" /></div>}
               {(e.otroNumero?.total ?? 0) > 0 && <div className="rounded-lg border border-violet-200 bg-violet-50/40 p-3">

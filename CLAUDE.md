@@ -293,6 +293,20 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
     (`dup|…`), se empareja con la línea del SIRE sin tipo de la misma serie y número si el importe es el mismo: los dos
     concilian, con la nota «está dos veces en contabilidad… y también dos veces en el SIRE: revisar si es un duplicado».
     Si el SIRE la trae una sola vez sigue como «Documento repetido». Probado: 4 comprobaciones + las 38 anteriores.
+  · **Desglose de la diferencia de cada mes: de dónde sale** (29-dic-2026, pedido del dueño con su Excel de RTP San
+    Cristóbal: «esa diferencia de marzo, ¿cómo la identificas?… desglósala en la hoja uno e indica de dónde sale»).
+    `src/lib/ingresosDesglose.ts` (puro): `desglosarDiferencias(conc)` reparte la «Diferencia» de cada mes del cuadro (total
+    del mes − SIRE) en renglones con su comprobante, asiento, valores e importe que explica: diferencia de monto · solo en
+    contabilidad · registrado en este mes y en el SIRE de otro (+) · en el SIRE de este mes y registrado en otro (−) · falta
+    registrar (−) · otro movimiento que no es comprobante (ventas) · gasto con el IGV incluido (compras) · céntimos de
+    redondeo de lo conciliado (un renglón por mes) · «Sin identificar» para el resto: **la suma de cada mes SIEMPRE es la
+    diferencia del cuadro**. Va en la hoja **Resumen** del Excel, debajo del cuadro por mes (`escribirDesglose`: el importe
+    en la misma columna F de la «Diferencia»; máx. 500 renglones por mes, el resto en uno; columnas A y B más anchas) y en
+    la pantalla (bloque plegable «Desglose de la diferencia de cada mes», 40 renglones por mes; `desglose` en la respuesta).
+    Caso real (RTP ene–nov 2026, 58,202 comprobantes): marzo 60.37 = factura F007-14430 solo en contabilidad 59.32 + dos
+    diferencias de 0.11 + 0.83 de céntimos en 49 comprobantes (las 3 NC que «faltan registrar» valen 0); febrero 453.41 =
+    6 facturas solo en contabilidad; los 11 meses cuadran sin «sin identificar». Probado: 14 comprobaciones + las 58
+    anteriores + ruta 10 + pantalla.
   · **El mismo reporte sirve para COMPRAS Y GASTOS** (29-dic-2026, pedido del dueño: «estos son los nuevos formatos para el
     análisis de RTP de compras y ventas contra el SIRE… úsalo para las de compras o gastos, con factura, fecha y monto»;
     archivos reales `BA COMPRAS/VENTAS NOVIEMBRE 2026 ACTUALIZADO.pdf` de BREVETES APURIMAC, ene–nov 2026). No es un módulo
