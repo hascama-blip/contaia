@@ -7,6 +7,7 @@ import { leerEntradasIngresos, type ArchivoEntrada } from "@/lib/ingresosEntrada
 import { analizarIngresos } from "@/lib/ingresosAnalisis";
 import { excelIngresos, excelResumenIngresos, sireMasAntiguo } from "@/lib/ingresosExcel";
 import type { FilaIngreso } from "@/lib/ingresosPdf";
+import { desglosarDiferencias, recortarDesglose } from "@/lib/ingresosDesglose";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -65,7 +66,7 @@ export async function POST(req: NextRequest) {
       avisos: avisos.slice(0, 60),
       descarga,
       empresas: empresas.map((e) => ({
-        clave: e.clave, libro: e.libro, otrosGrupos: e.conc.otrosGrupos, empresa: e.empresa, ruc: e.ruc, clienteId: e.clienteId ?? null, excel: nombres[e.clave], sireMasAntiguo: sireMasAntiguo(e.conc), archivos: e.archivos.slice(0, 20), sireSubido: e.sireSubido, sireGuardado: e.sireGuardado,
+        clave: e.clave, libro: e.libro, otrosGrupos: e.conc.otrosGrupos, desglose: recortarDesglose(desglosarDiferencias(e.conc).filter((m) => m.items.length), 40), empresa: e.empresa, ruc: e.ruc, clienteId: e.clienteId ?? null, excel: nombres[e.clave], sireMasAntiguo: sireMasAntiguo(e.conc), archivos: e.archivos.slice(0, 20), sireSubido: e.sireSubido, sireGuardado: e.sireGuardado,
         titulo: e.conc.titulo, anio: e.conc.anio, cuentas: e.conc.cuentas, resumen: e.conc.resumen, porMes: e.conc.porMes, avisos: e.conc.avisos.slice(0, 40),
         diferencias: recorte(e.conc.filas, "dif-monto"), soloContable: recorte(e.conc.filas, "solo-contable"), faltan: recorte(e.conc.filas, "falta-registrar"), otroNumero: recorte(e.conc.filas, "num-distinto"),
         otros: e.conc.otros.length,
