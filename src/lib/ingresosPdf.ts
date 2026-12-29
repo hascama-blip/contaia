@@ -394,7 +394,12 @@ function comprobanteEnGlosa(glosa: string): { tipo: string; serie: string; numer
 export const nombreTipo = (t: string) => NOMBRE_TIPO[t] ?? (t && t !== "0" ? `Tipo ${t}` : "Tipo 00 (sin tipo en el SIRE)");
 const claveDe = (tipo: string, serie: string, numero: string) => `${tipo}|${serie}|${numero}`;
 /** Valor de venta del SIRE (sin IGV); las notas de crédito siempre en negativo. */
-const valorSire = (c: CompNorm) => { const v = r2(c.total - c.igv); return c.tipoDoc === "7" && v > 0 ? -v : v; };
+// Valor (sin IGV) del comprobante en el SIRE. Ventas: el que dan las columnas del propio SIRE (`CompNorm.valor` = BI
+// Gravada + Dscto BI + exonerado + inafecto + exportación), que es lo que se ve en SUNAT; «Total CP − IGV» arrastraba el
+// redondeo del total (caso real RTP mar-2026, F001-234134: BI 1,639.82 · IGV 295.18 · Total CP 1,934.90 → salía 1,639.72
+// y una «diferencia de monto» de 0.11 que no existe). Si el SIRE no trae esas columnas, o vienen en cero con total
+// distinto de cero, se usa Total CP − IGV. Compras: Total CP − IGV (el gasto incluye los cargos que no son IGV).
+const valorSire = (c: CompNorm) => { const t = r2(c.total - c.igv); const v = c.valor !== undefined && (c.valor !== 0 || t === 0) ? r2(c.valor) : t; return c.tipoDoc === "7" && v > 0 ? -v : v; };
 const firmado = (c: CompNorm, v: number) => (c.tipoDoc === "7" && v > 0 ? -v : v);
 
 /**
