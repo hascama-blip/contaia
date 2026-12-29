@@ -127,7 +127,7 @@ export async function excelIngresos(e: ResultadoEmpresa): Promise<Buffer> {
   linea([]); linea(["Este análisis no consulta SUNAT: usa el Detalle SIRE guardado en la fecha que indica cada mes. Para actualizar un mes: Detalle SIRE → marcar «Refrescar» → Extraer, y volver a analizar."], { italic: true, color: { argb: "FF64748B" } });
   linea([`Archivos: ${e.archivos.join(" · ")}`.slice(0, 2000)]);
   linea([compras ? "El cruce es por factura (tipo, serie y número), fecha y monto. El valor de compra es sin IGV (si el gasto se registró con el IGV, se compara con el total). Notas de crédito en negativo. Se da por igual una diferencia de hasta S/ 0.10 por comprobante. Solo se ven las cuentas que trae el reporte: una compra llevada a un activo o a existencias no aparece aquí."
-    : "El valor de venta es sin IGV. Notas de crédito en negativo. Se da por igual una diferencia de hasta S/ 0.10 por comprobante."], { italic: true, color: { argb: "FF64748B" } });
+    : "El valor de venta del SIRE es la suma de sus columnas de valor (BI Gravada, Dscto BI, exonerado, inafecto y exportación), sin IGV ni otros tributos: lo mismo que muestra SUNAT. Notas de crédito en negativo. Se da por igual una diferencia de hasta S/ 0.10 por comprobante."], { italic: true, color: { argb: "FF64748B" } });
   ws.commit();
 
   const de = (...e2: FilaIngreso["estado"][]) => c.filas.filter((f) => e2.includes(f.estado));

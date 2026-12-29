@@ -44,6 +44,12 @@ export interface CompNorm {
   /** No gravadas: exonerado + inafecto + exportación (ventas) / adq. no grav. (compras). */
   noGravado: number;
   total: number;
+  /**
+   * SIRE de VENTAS: valor de venta según las columnas del propio SIRE (Valor Facturado Exportación + BI Gravada +
+   * Dscto BI + Mto Exonerado + Mto Inafecto + BI Grav IVAP), sin IGV ni otros tributos. NO es «Total CP − IGV»: el
+   * Total CP puede traer un redondeo del comprobante (caso real: BI 1,639.82 + IGV 295.18 = 1,935.00 y Total CP 1,934.90).
+   */
+  valor?: number;
   /** Moneda del comprobante ("PEN", "USD", …). */
   moneda: string;
   /** Tipo de cambio aplicado (1 o 0 si es soles). */
@@ -330,6 +336,8 @@ export function parseSireVentas(rows: unknown[][]): ParseSalida {
   const cTc = idxSire(h, (x) => x.startsWith("tipo de cambio"));
   const cRazon = cRuc >= 0 ? cRuc + 1 : -1;
   const cPeriodo = idxSire(h, (x) => x === "periodo");
+  // Columnas de VALOR (sin impuestos): con ellas se arma el valor de venta, no con «Total CP − IGV».
+  const cValor = [idxSire(h, (x) => x.startsWith("valor facturado")), cBase, cDsctoBase, idxSire(h, (x) => x.startsWith("mto exonerado")), idxSire(h, (x) => x.startsWith("mto inafecto")), idxSire(h, (x) => x.startsWith("bi grav ivap"))].filter((i) => i >= 0);
 
   const out: CompNorm[] = [];
   let periodo: string | undefined;
@@ -348,6 +356,7 @@ export function parseSireVentas(rows: unknown[][]): ParseSalida {
     let baseGravada = num(valor(row, cBase));
     let igv = num(valor(row, cIgv));
     const total = num(valor(row, cTotal));
+    const valorVenta = cBase >= 0 ? Math.round(cValor.reduce((a, i) => a + num(valor(row, i)), 0) * 100) / 100 : undefined;
     if (baseGravada === 0 && igv === 0) {
       const dB = num(valor(row, cDsctoBase)), dI = num(valor(row, cDsctoIgv));
       if (dB !== 0 || dI !== 0) {
@@ -371,6 +380,7 @@ export function parseSireVentas(rows: unknown[][]): ParseSalida {
       total,
       moneda: String(valor(row, cMoneda) ?? "").trim().toUpperCase(),
       tipoCambio: num(valor(row, cTc)),
+      ...(valorVenta !== undefined ? { valor: valorVenta } : {}),
     });
   }
   return { comprobantes: out, periodo, ruc, razonSocial };

@@ -307,6 +307,15 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
     diferencias de 0.11 + 0.83 de céntimos en 49 comprobantes (las 3 NC que «faltan registrar» valen 0); febrero 453.41 =
     6 facturas solo en contabilidad; los 11 meses cuadran sin «sin identificar». Probado: 14 comprobaciones + las 58
     anteriores + ruta 10 + pantalla.
+  · **Valor de venta del SIRE = sus columnas de valor, no «Total CP − IGV»** (29-dic-2026; el dueño comparó SUNAT, StarSoft
+    y el comparativo: factura F001-234134 de RTP, mar-2026 → SUNAT «BI Gravada 1,639.82 · IGV 295.18», StarSoft 1,639.83 y
+    el comparativo decía «Valor SIRE 1,639.72», diferencia 0.11). El SIRE extraído era el mismo que el de SUNAT: lo que
+    fallaba era el cálculo. El «Total CP» de esa factura es 1,934.90 (trae 10 céntimos de redondeo del comprobante) y se
+    restaba el IGV de ahí. Ahora `parseSireVentas` guarda `CompNorm.valor` = Valor Facturado Exportación + BI Gravada +
+    Dscto BI + Mto Exonerado + Mto Inafecto + BI Grav IVAP (sin IGV, ISC, ICBPER ni otros tributos) y `valorSire`
+    (ingresosPdf.ts) lo usa en ventas; si la fila no trae esas columnas o vienen en cero con total distinto de cero, cae a
+    Total CP − IGV. Compras no cambia (gasto = Total CP − IGV). Efecto esperado en RTP: desaparecen las «diferencias de
+    monto» de 0.11–0.15 y bajan los céntimos de redondeo. Probado: 5 comprobaciones + las 72 anteriores.
   · **El mismo reporte sirve para COMPRAS Y GASTOS** (29-dic-2026, pedido del dueño: «estos son los nuevos formatos para el
     análisis de RTP de compras y ventas contra el SIRE… úsalo para las de compras o gastos, con factura, fecha y monto»;
     archivos reales `BA COMPRAS/VENTAS NOVIEMBRE 2026 ACTUALIZADO.pdf` de BREVETES APURIMAC, ene–nov 2026). No es un módulo
