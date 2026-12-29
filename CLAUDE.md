@@ -291,8 +291,8 @@ Marca: **ASENCO** (azul `brand-700`) + **IA** (negro). Logo cuadrado "A".
     análisis de RTP de compras y ventas contra el SIRE… úsalo para las de compras o gastos, con factura, fecha y monto»;
     archivos reales `BA COMPRAS/VENTAS NOVIEMBRE 2026 ACTUALIZADO.pdf` de BREVETES APURIMAC, ene–nov 2026). No es un módulo
     nuevo: la sección pasó a llamarse «Ventas y compras contables (reporte por cuentas) vs Detalle SIRE» (misma ruta
-    `/api/analisis-compras/ingresos`, mismo componente). ⚠️ **EN REVISIÓN: solo en la rama de trabajo, no en `main`**, hasta
-    que el dueño confirme (escribió «no implementar»).
+    `/api/analisis-compras/ingresos`, mismo componente). Quedó primero solo en la rama de trabajo; el dueño
+    lo aprobó («Pasar a main», 29-dic-2026).
     – El reporte de gastos trae varias cuentas (92, 94, 95, 97) y una columna más, **«C. Cos.»** (centro de costo, entre
       Fec. Doc. y Debe → `MovCuenta.ccosto`); el Anexo va alineado a la derecha de su columna. NO trae el RUC del proveedor.
     – `porLibro` (`ingresosEntrada.ts`) parte cada lectura: cuenta 70 = **ventas**, las demás = **compras**
